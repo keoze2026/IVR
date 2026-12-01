@@ -158,6 +158,11 @@ class Campaign(TenantModel):
     record_calls = models.BooleanField(default=False)
     recording_disclosure_node = models.CharField(max_length=64, blank=True)
 
+    # --- Autostop ----------------------------------------------------------
+    # None/0 = off. Protects against a dead caller ID or a down carrier
+    # quietly dialling the whole list to nothing; stops before that happens.
+    autostop_after_failures = models.PositiveSmallIntegerField(null=True, blank=True)
+
     # --- Bookkeeping -----------------------------------------------------
     started_at = models.DateTimeField(null=True, blank=True)
     completed_at = models.DateTimeField(null=True, blank=True)

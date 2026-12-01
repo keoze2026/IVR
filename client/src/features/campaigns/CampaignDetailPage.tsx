@@ -76,6 +76,18 @@ export function CampaignDetailLayout() {
         </div>
       )}
 
+      {campaign.status === "stopped" && campaign.pause_reason && (
+        <div
+          role="status"
+          className="rounded-xl bg-void px-4 py-3 text-sm text-ash"
+        >
+          <strong className="font-medium text-chalk">Stopped.</strong>{" "}
+          <span className="num [overflow-wrap:anywhere]">
+            {campaign.pause_reason}
+          </span>
+        </div>
+      )}
+
       <nav className="flex flex-wrap gap-2" aria-label="Campaign">
         {TABS.map((tab) => (
           <NavLink

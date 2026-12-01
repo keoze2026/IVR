@@ -255,6 +255,12 @@ def start(campaign, *, user=None, force: bool = False) -> Campaign:
     if not updated:
         raise CampaignStateError(detail="Campaign state changed concurrently.")
 
+    # A fresh run starts with a clean slate — a streak from a stopped or
+    # long-paused run should not count against the new one.
+    from apps.common.redis_clients import Keys, counters_redis
+
+    counters_redis().delete(Keys.consecutive_failures(campaign.pk))
+
     from apps.ivr.tasks import warm_flow_cache
 
     warm_flow_cache.delay(str(campaign.flow_version_id))
@@ -293,19 +299,22 @@ def resume(campaign, *, user=None) -> Campaign:
     return start(campaign, user=user, force=True)
 
 
-def stop(campaign, *, hangup_live: bool = False, user=None) -> Campaign:
+def stop(campaign, *, hangup_live: bool = False, user=None,
+        reason: str = "") -> Campaign:
     """
     Terminal stop. Optionally tears down calls that are still up.
 
     `hangup_live` exists for the compliance case — a script found to be
     non-compliant mid-broadcast — where finishing the calls in flight is worse
-    than dropping them.
+    than dropping them. `reason` is shown back on the Campaigns screen; it is
+    how an autostop explains itself.
     """
     if campaign.status in {CampaignStatus.COMPLETED, CampaignStatus.STOPPED}:
         return campaign
 
     Campaign.objects.unscoped().filter(pk=campaign.pk).update(
-        status=CampaignStatus.STOPPED, completed_at=timezone.now()
+        status=CampaignStatus.STOPPED, completed_at=timezone.now(),
+        pause_reason=reason[:160],
     )
     CampaignContact.objects.unscoped().filter(
         campaign=campaign, state__in=[QueueState.PENDING, QueueState.DIALING]

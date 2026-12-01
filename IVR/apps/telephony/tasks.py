@@ -148,8 +148,11 @@ def finalise_call(call_id: str, status: str):
         incr(campaign.pk, "duration_seconds", call.duration_seconds)
     broadcast_campaign_kpis.delay(str(campaign.pk))
 
-    from apps.campaigns.pacer import maybe_complete
+    from apps.campaigns.pacer import maybe_complete, record_outcome_for_autostop
 
+    record_outcome_for_autostop(
+        campaign, failed=update["disposition"] == Disposition.UNREACHABLE
+    )
     maybe_complete(campaign)
 
 
@@ -213,7 +216,7 @@ def persist_call_event(sid: str, event_type: str, payload: dict,
 
 @shared_task(name="telephony.persist_dtmf", queue="events", acks_late=True)
 def persist_dtmf(sid: str, node_id: str, digits: str, valid: bool,
-                 campaign_id: str | None = None):
+                 campaign_id: str | None = None, latency_ms: int | None = None):
     from apps.telephony.models import DTMFResponse
 
     call = CallLog.objects.unscoped().filter(provider_call_sid=sid).first()
@@ -233,6 +236,9 @@ def persist_dtmf(sid: str, node_id: str, digits: str, valid: bool,
         digits=digits[:32],
         attempt=attempt,
         is_valid=valid,
+        # How long after this node's own prompt started that the digit
+        # arrived — what a job's DTMF step delay should be set to.
+        latency_ms=latency_ms,
     )
 
     if valid:

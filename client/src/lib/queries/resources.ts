@@ -739,6 +739,10 @@ export interface QuickDialBody {
   schedule_start?: string;
   window_start?: string;
   window_end?: string;
+  // How long the job should run before stopping on its own.
+  run_duration_minutes?: number;
+  // Stop the job after this many calls in a row fail to reach anyone.
+  autostop_after_failures?: number;
   start_now: boolean;
 }
 

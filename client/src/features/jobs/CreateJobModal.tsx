@@ -41,6 +41,8 @@ export function CreateJobModal({ onClose }: { onClose: () => void }) {
     retry_delay_minutes: 15,
     voice: "woman" as "woman" | "man",
     machine_action: "hangup" as "hangup" | "message",
+    run_duration_minutes: "" as number | string,
+    autostop_after_failures: "" as number | string,
   });
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) =>
     setF((p) => ({ ...p, [k]: v }));
@@ -110,6 +112,12 @@ export function CreateJobModal({ onClose }: { onClose: () => void }) {
         retry_delay_minutes: f.retry_delay_minutes,
         voice: f.voice,
         machine_action: f.machine_action,
+        run_duration_minutes: f.run_duration_minutes
+          ? Number(f.run_duration_minutes)
+          : undefined,
+        autostop_after_failures: f.autostop_after_failures
+          ? Number(f.autostop_after_failures)
+          : undefined,
         start_now: startNow,
       } as Parameters<typeof quickDial.mutateAsync>[0]);
       onClose();
@@ -320,6 +328,42 @@ export function CreateJobModal({ onClose }: { onClose: () => void }) {
           </p>
         </div>
 
+        {/* run duration and autostop */}
+        <div className="border-t border-edge pt-4">
+          <div className="grid grid-cols-2 gap-3">
+            <Field
+              label="Run duration (minutes)"
+              htmlFor="run_duration"
+              hint="Stops the job on its own after this long. Blank runs until the list is done."
+            >
+              <Input
+                id="run_duration"
+                type="number"
+                min={1}
+                max={43_200}
+                value={f.run_duration_minutes}
+                onChange={(e) => set("run_duration_minutes", e.target.value)}
+                placeholder="No limit"
+              />
+            </Field>
+            <Field
+              label="Autostop after"
+              htmlFor="autostop"
+              hint="Stops the job if this many calls in a row fail to reach anyone — a dead number, a bad caller ID."
+            >
+              <Input
+                id="autostop"
+                type="number"
+                min={1}
+                max={500}
+                value={f.autostop_after_failures}
+                onChange={(e) => set("autostop_after_failures", e.target.value)}
+                placeholder="Off"
+              />
+            </Field>
+          </div>
+        </div>
+
         {/* DTMF */}
         <div className="border-t border-edge pt-4">
           <label className="flex items-center justify-between text-sm font-medium text-chalk">
@@ -343,6 +387,12 @@ export function CreateJobModal({ onClose }: { onClose: () => void }) {
                   + Add Step
                 </Button>
               </div>
+
+              <p className="mb-2 text-xs text-ash">
+                Not sure of the delay? Run this job for one number, then open
+                that call under Calls — it shows exactly how long after the
+                prompt started each key arrived.
+              </p>
 
               <div className="eyebrow grid grid-cols-[64px_1fr_96px_36px] gap-2 pb-1">
                 <span>Order</span>

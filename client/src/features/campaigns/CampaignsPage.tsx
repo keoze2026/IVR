@@ -201,6 +201,9 @@ function reasonFor(campaign: Campaign): { text: string; tone: string } | null {
   if (campaign.status === "paused") {
     return { text: campaign.pause_reason, tone: "text-ash-dim" };
   }
+  if (campaign.status === "stopped") {
+    return { text: campaign.pause_reason, tone: "text-ash-dim" };
+  }
   return null;
 }
 

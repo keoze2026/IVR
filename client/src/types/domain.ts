@@ -217,6 +217,8 @@ export interface Campaign {
   retry_on_statuses: string[];
   retry_backoff_factor: number;
   max_attempts_per_day: number;
+  /** Null/0 means off: stop the campaign after this many calls in a row fail to reach anyone. */
+  autostop_after_failures: number | null;
   amd_enabled: boolean;
   amd_mode: string;
   amd_async: boolean;

@@ -52,7 +52,7 @@ const NAV: { label: string; items: MenuEntry[] }[] = [
     label: "Infrastructure",
     items: [
       { to: "/caller-ids", label: "My Numbers", icon: HashIcon },
-      { to: "/audio-pools", label: "Audio Pools", icon: SoundIcon },
+      { to: "/audio-pools", label: "Audio Library", icon: SoundIcon },
       { to: "/cli-pools", label: "CLI Pools", icon: HashIcon },
       { to: "/wallet", label: "Wallets", icon: WalletIcon },
       { to: "/tariffs", label: "Tariffs", icon: ChartIcon },

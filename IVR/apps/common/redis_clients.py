@@ -96,6 +96,11 @@ class Keys:
         return f"lock:pace:{campaign_id}"
 
     @staticmethod
+    def consecutive_failures(campaign_id) -> str:
+        """Current unbroken run of failed-to-reach calls, for autostop."""
+        return f"autostop:{campaign_id}"
+
+    @staticmethod
     def flow_cache(flow_version_id) -> str:
         return f"flow:{flow_version_id}"
 

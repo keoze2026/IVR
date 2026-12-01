@@ -68,7 +68,7 @@ device, so install Admin first where both are wanted. Sign-ins last 12 idle hour
 
 **Screens.** The sidebar has three groups: Operations (Campaigns, Flows,
 Contact Lists), Analytics (Dashboard, Calls, Jobs, CDR) and Infrastructure (My
-Numbers, Audio Pools, CLI Pools, Wallets, Tariffs), with account capacity and
+Numbers, Audio Library, CLI Pools, Wallets, Tariffs), with account capacity and
 Settings below. Compliance, People and Access keys are not on the staff sidebar.
 
 **Long lists.** The server returns 25 records at a time, newest first unless a
@@ -84,6 +84,12 @@ calling and offers "press 9" to stop; set `QUICK_DIAL_US_OPT_OUT=false` to turn
 that off. One job holds up to about 14,000 numbers. "Spoken voice" picks a female
 (default) or male voice for typed messages. "If a machine answers" hangs up
 (default) or leaves the message; this has not been verified on a real call.
+"Run duration" stops the job on its own after that many minutes; blank runs
+until the list is done. "Autostop after" stops the job if that many calls in a
+row fail to reach anyone — a dead caller ID or a down carrier — rather than
+dialling the whole list to nothing before someone notices; blank turns it off.
+Both are also on the full Campaign form's Pace step. A stopped job or campaign
+shows why under its name.
 
 **Connecting to a person.** An administrator registers the numbers under System
 administration, Scripts, Transfer numbers. They can then be chosen for a key in
@@ -95,6 +101,12 @@ connected to registered numbers. Not yet verified on a real call.
 first. On a touch screen, drag empty space to move the graph, pinch to zoom, drag
 a step by its header, and drag from a step's connector onto another step to link
 them. Checked with simulated touch in a desktop browser, not yet on a device.
+
+**Find timing.** On the Call screen, a call that pressed a key shows how long
+after that step's prompt started the key arrived — read this off a one-number
+test call to set the right delay on a job's DTMF step. Timed server-side from
+when the step was handed to the carrier, not from the audio itself, so it is
+close but not frame-exact.
 
 **Calls Trend.** The dashboard charts calls per day for the last 7, 30 or 90 days
 on the viewer's clock, from `GET /api/v1/calls/trend/?days=7&tz=...`, counted over

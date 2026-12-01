@@ -287,8 +287,17 @@ def live_call(db, redis_client, webhook_settings):
         to_number=number,
         node="menu",
     )
+
+    from apps.telephony.models import CallLog
+
+    call = CallLog.objects.create(
+        organization=org, campaign=campaign, contact=contact,
+        flow_version=version, provider="twilio", provider_call_sid=sid,
+        from_number=campaign.caller_id.phone_e164, to_number=number,
+        status="in_progress", answered_at=timezone.now(),
+    )
     return {
-        "org": org, "campaign": campaign, "contact": contact,
+        "org": org, "campaign": campaign, "contact": contact, "call": call,
         "version": version, "sid": sid, "state": state, "number": number,
     }
 
@@ -382,6 +391,90 @@ class TestOptOut:
         assert not DNCEntry.objects.unscoped().filter(
             organization=live_call["org"]
         ).exists()
+
+
+# ---------------------------------------------------------------------------
+# Find timing — how long after a step opened a keypress arrived, read off the
+# Call screen to set a job's DTMF delay.
+# ---------------------------------------------------------------------------
+class TestFindTiming:
+    PATH = "/webhooks/twilio/ivr/gather/"
+
+    @pytest.fixture
+    def dtmf_synchronous(self, monkeypatch):
+        """Runs the DTMF-persisting task in-process instead of over the broker."""
+        from apps.telephony import tasks
+
+        monkeypatch.setattr(tasks.persist_dtmf, "delay", tasks.persist_dtmf.run)
+
+    def press(self, client, sid: str, digits: str):
+        params = {"CallSid": sid, "Digits": digits}
+        url = f"{BASE_URL}{self.PATH}?sid={sid}&node=menu"
+        return client.post(
+            f"{self.PATH}?sid={sid}&node=menu",
+            urllib.parse.urlencode(params),
+            content_type="application/x-www-form-urlencoded",
+            HTTP_X_TWILIO_SIGNATURE=twilio_signature(url, params),
+        )
+
+    def test_a_keypress_is_timed_from_when_its_step_opened(
+        self, client, live_call, dtmf_synchronous
+    ):
+        from apps.telephony.models import DTMFResponse
+
+        state = live_call["state"]
+        state.set(node_opened_at=time.time() - 2.5)
+        state.save()
+
+        response = self.press(client, live_call["sid"], "1")
+
+        assert response.status_code == 200, response.content
+        sid = live_call["sid"]
+        press = DTMFResponse.objects.unscoped().get(call__provider_call_sid=sid)
+        assert press.latency_ms is not None
+        # Generous either side: real clock, not a frozen one.
+        assert 2000 <= press.latency_ms <= 4000, press.latency_ms
+
+    def test_with_no_known_open_time_the_press_still_saves_without_one(
+        self, client, live_call, dtmf_synchronous
+    ):
+        """A state rebuilt after a Redis loss has no open time — recorded
+        anyway, just without a timing figure, rather than failing the call."""
+        from apps.telephony.models import DTMFResponse
+
+        response = self.press(client, live_call["sid"], "1")
+
+        assert response.status_code == 200, response.content
+        sid = live_call["sid"]
+        press = DTMFResponse.objects.unscoped().get(call__provider_call_sid=sid)
+        assert press.latency_ms is None
+
+    def test_a_full_round_trip_from_answer_times_the_first_step(
+        self, client, live_call, dtmf_synchronous
+    ):
+        """Entry opens the menu node; a press shortly after is timed from
+        there — the same path a real test call takes."""
+        from apps.telephony.models import DTMFResponse
+
+        sid = live_call["sid"]
+        entry_path = "/webhooks/twilio/ivr/entry/"
+        params = {"CallSid": sid}
+        url = f"{BASE_URL}{entry_path}?sid={sid}"
+        entry = client.post(
+            f"{entry_path}?sid={sid}",
+            urllib.parse.urlencode(params),
+            content_type="application/x-www-form-urlencoded",
+            HTTP_X_TWILIO_SIGNATURE=twilio_signature(url, params),
+        )
+        assert entry.status_code == 200, entry.content
+
+        time.sleep(0.2)
+        response = self.press(client, sid, "1")
+
+        assert response.status_code == 200, response.content
+        press = DTMFResponse.objects.unscoped().get(call__provider_call_sid=sid)
+        assert press.latency_ms is not None
+        assert 150 <= press.latency_ms <= 3000, press.latency_ms
 
 
 # ---------------------------------------------------------------------------

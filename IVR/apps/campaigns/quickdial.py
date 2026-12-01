@@ -227,6 +227,17 @@ def _bad(message: str) -> Response:
     )
 
 
+def _run_until(data: dict) -> dt.datetime | None:
+    """`scheduled_end`, from a run duration counted off the job's start."""
+    minutes = data.get("run_duration_minutes")
+    if not minutes:
+        return None
+    from django.utils import timezone
+
+    base = data.get("schedule_start") or timezone.now()
+    return base + dt.timedelta(minutes=minutes)
+
+
 class QuickDialSerializer(serializers.Serializer):
     name = serializers.CharField(max_length=120, required=False, allow_blank=True)
     # One or many destinations, entered one per line or comma-separated.
@@ -281,6 +292,17 @@ class QuickDialSerializer(serializers.Serializer):
     # What happens when an answering machine picks up.
     machine_action = serializers.ChoiceField(
         choices=["hangup", "message"], default="hangup"
+    )
+
+    # How long the job should run before it is stopped on its own, counted
+    # from its start. Blank means no limit.
+    run_duration_minutes = serializers.IntegerField(
+        min_value=1, max_value=43_200, required=False, allow_null=True,
+    )
+    # Guards against a dead caller ID or a down carrier dialling the whole
+    # list to nothing. Blank turns it off.
+    autostop_after_failures = serializers.IntegerField(
+        min_value=1, max_value=500, required=False, allow_null=True,
     )
 
     start_now = serializers.BooleanField(default=False)
@@ -450,6 +472,8 @@ class QuickDialView(APIView):
                 dial_interval_seconds=data["dial_interval_seconds"],
                 cps_limit=data["cps_limit"],
                 scheduled_start=data.get("schedule_start"),
+                scheduled_end=_run_until(data),
+                autostop_after_failures=data.get("autostop_after_failures"),
                 window_start_local=win_start,
                 window_end_local=win_end,
                 # The window is read on the called person's clock.

@@ -80,6 +80,7 @@ class CampaignSerializer(serializers.ModelSerializer):
             "fallback_timezone",
             "max_attempts", "retry_delay_minutes", "retry_on_statuses",
             "retry_backoff_factor", "max_attempts_per_day",
+            "autostop_after_failures",
             "amd_enabled", "amd_mode", "amd_async", "amd_timeout_seconds",
             "voicemail_node", "hangup_on_machine",
             "record_calls", "recording_disclosure_node",
@@ -126,6 +127,13 @@ class CampaignSerializer(serializers.ModelSerializer):
         if start and end and start >= end:
             raise serializers.ValidationError({
                 "window_end_local": "Calling window end must be after its start."
+            })
+
+        autostop = attrs.get("autostop_after_failures")
+        if autostop is not None and not 1 <= autostop <= 500:
+            raise serializers.ValidationError({
+                "autostop_after_failures":
+                    "Must be between 1 and 500, or left blank to turn it off."
             })
 
         weekdays = attrs.get("active_weekdays")

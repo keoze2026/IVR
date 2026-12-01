@@ -183,7 +183,13 @@ export function CallDetailPage() {
 
             {call.dtmf.length > 0 && (
               <div className="border-t border-edge">
-                <div className="eyebrow px-5 pt-3">Keypresses</div>
+                <div className="px-5 pt-3">
+                  <div className="eyebrow">Keypresses — find timing</div>
+                  <p className="mt-0.5 text-xs text-ash">
+                    How long after each step started speaking the key arrived.
+                    Use this on a test call to set the delay on a job's DTMF step.
+                  </p>
+                </div>
                 <ul className="divide-y divide-edge">
                   {call.dtmf.map((press, i) => (
                     <li key={i} className="flex items-center gap-3 px-5 py-2.5 text-sm">
@@ -198,11 +204,11 @@ export function CallDetailPage() {
                         {press.digits}
                       </span>
                       <span className="num break-all text-xs text-ash">{press.node_id}</span>
-                      {press.latency_ms !== null && (
-                        <span className="num ml-auto text-xs text-ash-dim">
-                          {press.latency_ms}ms
-                        </span>
-                      )}
+                      <span className="num ml-auto text-xs text-ash-dim">
+                        {press.latency_ms !== null
+                          ? `${(press.latency_ms / 1000).toFixed(1)}s after this step started`
+                          : "timing not available"}
+                      </span>
                     </li>
                   ))}
                 </ul>

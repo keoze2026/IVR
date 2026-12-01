@@ -46,7 +46,10 @@ function PoolsPage({ kind }: { kind: Kind }) {
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<Pool | null>(null);
 
-  const title = isAudio ? "Audio Pools" : "CLI Pools";
+  const title = isAudio ? "Audio Library" : "CLI Pools";
+  const subtitle = isAudio
+    ? "Where the sounds a call plays are stored and uploaded. Group them into a pool to rotate across several."
+    : undefined;
   const addLabel = isAudio ? "Add Audio Pool" : "Add CLI Pool";
   const memberHead = isAudio ? "Files" : "Numbers";
   const Glyph = isAudio ? SoundIcon : HashIcon;
@@ -61,6 +64,7 @@ function PoolsPage({ kind }: { kind: Kind }) {
     <div className="space-y-6">
       <PageHeader
         title={title}
+        subtitle={subtitle}
         actions={
           <Button type="button" variant="primary" onClick={() => setAdding(true)}>
             {addLabel} +

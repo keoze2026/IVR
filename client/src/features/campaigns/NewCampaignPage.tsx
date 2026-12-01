@@ -49,6 +49,7 @@ const STEP_FIELDS: string[][] = [
     "max_concurrent_channels",
     "dial_batch_size",
     "dial_interval_seconds",
+    "autostop_after_failures",
   ],
 ];
 
@@ -67,6 +68,7 @@ export function NewCampaignPage() {
   const [dialMode, setDialMode] = useState<"fixed" | "pulse" | "ramp">("fixed");
   const [batchSize, setBatchSize] = useState("5");
   const [interval, setIntervalSecs] = useState("30");
+  const [autostop, setAutostop] = useState("");
 
   const flows = useFlows();
   const callerIds = useCallerIds({ is_active: "true" });
@@ -111,6 +113,7 @@ export function NewCampaignPage() {
         dial_mode: dialMode,
         dial_batch_size: Number(batchSize),
         dial_interval_seconds: Number(interval),
+        autostop_after_failures: autostop ? Number(autostop) : undefined,
         consent_scope: scope,
         requires_consent: true,
       });
@@ -416,6 +419,25 @@ export function NewCampaignPage() {
               concurrent channels. If that is above your trunk capacity the
               carrier starts refusing calls.
             </p>
+
+            <Field
+              label="Autostop after"
+              htmlFor="autostop"
+              hint="Stop the campaign if this many calls in a row fail to reach anyone — guards against a dead caller ID or a down carrier. Leave blank to turn it off."
+              error={err("autostop_after_failures")}
+            >
+              <Input
+                id="autostop"
+                type="number"
+                min="1"
+                max="500"
+                value={autostop}
+                invalid={Boolean(err("autostop_after_failures"))}
+                onChange={(e) => setAutostop(e.target.value)}
+                placeholder="Off"
+                className="num"
+              />
+            </Field>
           </>
         )}
 

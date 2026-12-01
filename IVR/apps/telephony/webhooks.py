@@ -197,6 +197,7 @@ class IVRGatherView(BaseWebhookView):
         elif outcome in ("invalid", "retry") and digits:
             _enqueue_dtmf(sid, node_id, digits, state, valid=False)
 
+
         if not next_node:
             state.set_disposition(
                 Disposition.NO_INPUT if not digits else Disposition.ABANDONED
@@ -430,7 +431,16 @@ def _enqueue_event(sid: str, event_type: str, payload: dict, state):
 def _enqueue_dtmf(sid: str, node_id: str, digits: str, state, *, valid: bool):
     from apps.telephony.tasks import persist_dtmf
 
-    persist_dtmf.delay(sid, node_id, digits, valid, state.campaign_id)
+    # Timed here, synchronously, against the moment this node's own response
+    # was handed back — not against when the async events land, which race.
+    opened = state.data.get("node_opened_at")
+    latency_ms = None
+    if opened is not None:
+        try:
+            latency_ms = max(0, int((time.time() - float(opened)) * 1000))
+        except (TypeError, ValueError):
+            latency_ms = None
+    persist_dtmf.delay(sid, node_id, digits, valid, state.campaign_id, latency_ms)
 
 
 def _scrub(payload: dict) -> dict:

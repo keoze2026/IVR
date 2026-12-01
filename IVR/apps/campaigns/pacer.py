@@ -224,6 +224,40 @@ def release_rows(row_ids: list) -> None:
     )
 
 
+def record_outcome_for_autostop(campaign, *, failed: bool) -> None:
+    """
+    Track an unbroken run of calls that failed to reach anyone, and stop the
+    campaign the moment it reaches `autostop_after_failures`.
+
+    Counted in Redis rather than queried from CallLog: this runs once per
+    finished call and must not add a query plan to that path, and a counter
+    that outlives its campaign simply expires instead of leaking forever.
+    """
+    threshold = campaign.autostop_after_failures
+    if not threshold:
+        return
+
+    client = counters_redis()
+    key = Keys.consecutive_failures(campaign.pk)
+    if not failed:
+        client.delete(key)
+        return
+
+    streak = client.incr(key)
+    client.expire(key, 86400)
+    if streak < threshold:
+        return
+
+    from apps.campaigns.services import stop
+
+    stop(
+        campaign,
+        reason=f"Stopped automatically after {streak} calls in a row failed "
+               "to reach anyone.",
+    )
+    client.delete(key)
+
+
 def maybe_complete(campaign) -> bool:
     """
     Mark a campaign completed once nothing is left to do.

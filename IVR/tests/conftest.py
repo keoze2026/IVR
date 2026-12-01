@@ -25,6 +25,7 @@ _COUNTER_CONSUMERS = (
     "apps.dialer.limits",
     "apps.telephony.events",
     "apps.telemetry.counters",
+    "apps.campaigns.pacer",
 )
 _CALLSTATE_CONSUMERS = ("apps.ivr.state",)
 

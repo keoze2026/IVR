@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 
 from django.conf import settings
 
@@ -106,7 +107,10 @@ class CallState:
         # twice; the attempt counter carries that information.
         if not path or path[-1] != node_id:
             path.append(node_id)
-        self.set(node=node_id, path=path[-64:])
+        # When this node's response is handed back to the carrier, so a DTMF
+        # reply to it can be timed from here rather than from answer time —
+        # the "find timing" aid on the Call screen reads this gap.
+        self.set(node=node_id, path=path[-64:], node_opened_at=time.time())
         return self
 
     def bump_attempt(self, node_id: str) -> int:
