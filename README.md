@@ -205,6 +205,13 @@ Toll-free (+1 8xx) destinations are routed to `TOLL_FREE_PROVIDER`
 (default `telnyx`) and never to Twilio. This routing and the Telnyx call path
 have not yet been verified with a real call.
 
+A menu or DTMF-collect step on Telnyx now sends a `<Redirect>` straight back
+to its own callback right after `<Gather>`. Telnyx drops the setting that
+makes an unanswered `<Gather>` call back on its own (Twilio supports it,
+Telnyx does not), so without this a caller who presses nothing — or presses a
+key the carrier's Gather happens not to report — was met with a silent
+hangup instead of the flow's timeout or confirmation step.
+
 ### Frontend
 
 ```bash

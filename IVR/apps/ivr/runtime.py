@@ -265,7 +265,13 @@ def _plan_menu(plan, flow, node_id, node, state, context, action_url_for, locale
         gather.attrs["finishOnKey"] = node["finish_on_key"]
     plan.add(gather)
     # If Gather returns without input the carrier falls through to whatever
-    # follows; actionOnEmptyResult keeps control in our hands instead.
+    # follows; actionOnEmptyResult keeps control in our hands instead, on a
+    # carrier that honours it. Telnyx does not (it is dropped in
+    # TeXMLRenderer.unsupported) and silently ends the call on an empty
+    # Gather instead of calling back — so this Redirect is the fallback for
+    # that case. On a carrier that does honour actionOnEmptyResult, Gather
+    # itself always calls the action URL and this line is never reached.
+    plan.add(Verb("Redirect", {"method": "POST"}, action_url_for(node_id)))
 
 
 def _plan_collect(plan, flow, node_id, node, state, context, action_url_for, locale, depth):
@@ -284,6 +290,7 @@ def _plan_collect(plan, flow, node_id, node, state, context, action_url_for, loc
         prompt_verbs(node.get("prompt"), flow, node_id, context, locale)
     )
     plan.add(gather)
+    plan.add(Verb("Redirect", {"method": "POST"}, action_url_for(node_id)))
 
 
 def _plan_transfer(plan, flow, node_id, node, state, context, action_url_for,

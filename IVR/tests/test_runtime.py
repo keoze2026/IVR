@@ -39,8 +39,9 @@ class TestPlanning:
         state = make_state()
         plan = runtime.plan_node(flow, "greeting", state, {},
                                  action_url_for=action_url)
-        # greeting (Say) → menu (Gather) in one response, not two round trips.
-        assert [v.name for v in plan.verbs] == ["Say", "Gather"]
+        # greeting (Say) → menu (Gather, with its Redirect fallback) in one
+        # response, not two round trips.
+        assert [v.name for v in plan.verbs] == ["Say", "Gather", "Redirect"]
         assert state.path == ["greeting", "menu"]
 
     def test_hangup_is_terminal(self, flow):
@@ -173,6 +174,21 @@ class TestRendering:
         texml = renderers.render(plan, "telnyx")
         assert "actionOnEmptyResult" in twiml
         assert "actionOnEmptyResult" not in texml
+
+    def test_a_menu_redirects_back_for_a_carrier_that_drops_empty_result(
+        self, flow,
+    ):
+        """
+        Telnyx drops `actionOnEmptyResult` and, unlike Twilio, falls through to
+        whatever follows Gather instead of calling it back — so without a
+        Redirect there, an unanswered menu on Telnyx just hangs up silently
+        and the server never hears about it.
+        """
+        plan = runtime.plan_node(flow, "menu", make_state(), {},
+                                 action_url_for=action_url)
+        texml = renderers.render(plan, "telnyx")
+        assert texml.index("<Gather") < texml.index("<Redirect")
+        assert f"<Redirect method=\"POST\">{action_url('menu')}</Redirect>" in texml
 
     def test_booleans_render_lowercase(self):
         plan = runtime.Plan(verbs=[runtime.Verb("Record", {"playBeep": True})])
