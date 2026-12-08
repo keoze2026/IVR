@@ -258,6 +258,17 @@ def _plan_menu(plan, flow, node_id, node, state, context, action_url_for, locale
             "actionOnEmptyResult": True,
         },
     )
+    if state.attempts_at(node_id) > 0:
+        # A retry replaying the exact same prompt gives no sign anything
+        # happened; a short heads-up tells the caller their first press was
+        # missed and to try again right away, instead of the same message
+        # just repeating unexplained.
+        gather.children.extend(
+            prompt_verbs(
+                {"kind": "say", "text": "Sorry, I didn't get that. Please press now."},
+                flow, node_id, context, locale, slot="retry_prompt",
+            )
+        )
     gather.children.extend(
         prompt_verbs(node.get("prompt"), flow, node_id, context, locale)
     )
