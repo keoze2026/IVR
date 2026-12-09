@@ -599,6 +599,10 @@ const STATUS: Record<string, string> = {
   scheduled: "bg-info-soft text-info",
 };
 
+// A call or job genuinely ongoing right now, not just "in good standing" —
+// gets a breathing dot so it reads as live at a glance.
+const LIVE_STATUSES = new Set(["running", "in_progress"]);
+
 export function StatusPill({ status }: { status: string }) {
   const label = status.replace(/_/g, " ");
   return (
@@ -608,7 +612,10 @@ export function StatusPill({ status }: { status: string }) {
         STATUS[status] ?? QUIET,
       )}
     >
-      <span className="size-1.5 rounded-full bg-current" aria-hidden />
+      <span
+        className={cx("size-1.5 rounded-full bg-current", LIVE_STATUSES.has(status) && "pulse-dot")}
+        aria-hidden
+      />
       {label.charAt(0).toUpperCase() + label.slice(1)}
     </span>
   );

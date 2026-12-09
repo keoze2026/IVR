@@ -9,60 +9,60 @@
 /*
  * Outbound IVR — operator portal.
  *
- * Light and flat: a pale blue canvas, white rounded cards with thin borders,
- * and one blue for actions and the current screen. Green, amber and red say
- * only how a call or job went. Token names are shared by every screen, so the
- * look is changed here and in components/ui.
+ * Light and flat: a neutral slate canvas, white rounded cards with hairline
+ * borders, and one indigo for actions and the current screen. Emerald, amber
+ * and rose say only how a call or job went. Token names are shared by every
+ * screen, so the look is changed here and in components/ui.
  */
 
 @theme {
-  --color-void: #f5f8fd;
+  --color-void: #f8fafc;
   --color-panel: #ffffff;
-  --color-raised: #ecf2fb;
-  --color-edge: #dce6f5;
-  --color-edge-bright: #c2d2ea;
+  --color-raised: #f1f5f9;
+  --color-edge: #e2e8f0;
+  --color-edge-bright: #cbd5e1;
 
-  --color-signal: #155dfc;
-  --color-signal-dim: #0f4cd3;
-  /* The soft blue behind icons, chips and the selected row. */
-  --color-live: #e9f0ff;
-  --color-live-bright: #1249c9;
+  --color-signal: #4f46e5;
+  --color-signal-dim: #4338ca;
+  /* The soft indigo behind icons, chips and the selected row. */
+  --color-live: #eef2ff;
+  --color-live-bright: #4338ca;
 
   --color-ink: #ffffff;
   --color-scrim: #0f172a;
 
   --color-chalk: #0f172a;
-  --color-ash: #44546c;
-  --color-ash-dim: #5b6b83;
+  --color-ash: #475569;
+  --color-ash-dim: #64748b;
 
   --color-good: #047857;
-  --color-amber: #8a5605;
-  --color-rust: #c4222f;
-  --color-info: #1249c9;
-  --color-good-soft: #e2f5ec;
-  --color-warn-soft: #fcf2de;
-  --color-bad-soft: #fdecee;
-  --color-info-soft: #e9f0ff;
+  --color-amber: #b45309;
+  --color-rust: #e11d48;
+  --color-info: #0f766e;
+  --color-good-soft: #ecfdf5;
+  --color-warn-soft: #fffbeb;
+  --color-bad-soft: #fff1f2;
+  --color-info-soft: #f0fdfa;
 
   /* Chart fills. Validated together on white for colour-blind separation;
      always paired with a text label. */
-  --color-chart-answered: #067a50;
-  --color-chart-missed: #c8860d;
-  --color-chart-failed: #c64b43;
+  --color-chart-answered: #047857;
+  --color-chart-missed: #b45309;
+  --color-chart-failed: #e11d48;
 
   --font-display: "Roboto Variable", ui-sans-serif, system-ui, sans-serif;
   --font-sans: "Roboto Variable", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "Roboto Mono", ui-monospace, "SF Mono", monospace;
 
-  --color-backdrop: #eef4fc;
+  --color-backdrop: #f8fafc;
 
   --radius-lg: 12px;
   --radius-xl: 14px;
   --radius-shell: 20px;
   --radius-card: 18px;
 
-  --shadow-card: 0 1px 2px rgb(15 40 90 / 0.04);
-  --shadow-raised: 0 16px 40px -16px rgb(15 40 90 / 0.35);
+  --shadow-card: 0 1px 2px rgb(15 23 42 / 0.04);
+  --shadow-raised: 0 8px 20px -10px rgb(15 23 42 / 0.18);
 }
 
 @layer base {
@@ -79,8 +79,10 @@
     -webkit-font-smoothing: antialiased;
   }
 
-  /* Measurements are tabular so live counters do not make the layout twitch. */
+  /* Measurements are tabular mono so live counters do not make the layout
+     twitch and read clearly at a glance: durations, counts, costs, numbers. */
   .num {
+    font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
   }
 
@@ -439,6 +441,21 @@
 
   .ticked {
     animation: tick 620ms ease-out;
+  }
+
+  /* A call or job that is live right now — the dot breathes, nothing else
+     moves, so it reads as "ongoing" without being distracting. */
+  @keyframes pulse-dot {
+    0%, 100% {
+      opacity: 1;
+    }
+    50% {
+      opacity: 0.35;
+    }
+  }
+
+  .pulse-dot {
+    animation: pulse-dot 1.6s ease-in-out infinite;
   }
 
   /* Staggered arrival for a row of tiles or list items. Capped at eight —
