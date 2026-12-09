@@ -156,7 +156,7 @@ export function CreateJobModal({ onClose }: { onClose: () => void }) {
             rows={4}
             value={f.target_number}
             onChange={(e) => set("target_number", e.target.value)}
-            placeholder={"+254700000000\n+254711111111\n+254722222222"}
+            placeholder={"+12135550123\n+12135550124\n+12135550125"}
             className="num"
           />
         </Field>
