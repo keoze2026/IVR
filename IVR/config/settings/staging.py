@@ -45,3 +45,9 @@ if _missing:
 
 if os.environ["PHONE_HASH_PEPPER"] == "dev-pepper-change-me":
     raise RuntimeError("PHONE_HASH_PEPPER is still the development default")
+
+if os.environ["DJANGO_SECRET_KEY"] == "insecure-dev-key-do-not-use-in-production":
+    raise RuntimeError("DJANGO_SECRET_KEY is still the development default")
+
+if os.environ["POSTGRES_PASSWORD"] == "ivr":
+    raise RuntimeError("POSTGRES_PASSWORD is still the development default")
