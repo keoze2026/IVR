@@ -1,7 +1,7 @@
 # Project Status
 
-**Snapshot:** 2026-12-28, branch `main`, commit `64636e3` (pull request #1 merged, CI passed).
-Not deployed: the live server still runs the older code.
+**Snapshot:** 2026-12-28, branch `main`. Pull requests #1 and #2 are merged. The owner reports
+that the code is now on the live server.
 
 Read this file before doing anything. Update it, and `README.md`, after every change.
 
@@ -66,7 +66,9 @@ Toll-free routing, the Telnyx call path, live transfer, machine message.
 
 ## Next steps
 
-1. Deploy `main` (waiting for server access), then make one test call on each carrier.
+1. Make one test call on each carrier and one to a toll-free number, then hand over to the
+   team for testing. Team testing is not for real customers. The owner runs all server commands;
+   planned: clear test data, then replace all users with simple team accounts.
 2. S1: rotate the old secrets and make the repository private. First check how the server
    downloads the code; if it does so without signing in, a private repository stops updates.
 3. Owner decisions: L5 (consent), L6 (country limits), F9 (wallet billing).
