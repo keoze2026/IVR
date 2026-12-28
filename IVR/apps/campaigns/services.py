@@ -241,6 +241,19 @@ def start(campaign, *, user=None, force: bool = False) -> Campaign:
                                "acknowledge."}
         )
 
+    if (campaign.status == CampaignStatus.DRAFT and campaign.scheduled_start
+            and campaign.scheduled_start > timezone.now()):
+        # Checked and ready; promote_scheduled starts it at its time. Starting
+        # it again before then runs it straight away.
+        updated = Campaign.objects.unscoped().filter(
+            pk=campaign.pk, status=CampaignStatus.DRAFT
+        ).update(status=CampaignStatus.SCHEDULED, pause_reason="")
+        if not updated:
+            raise CampaignStateError(detail="Campaign state changed concurrently.")
+        campaign.refresh_from_db()
+        logger.info("campaign scheduled", extra={"campaign": str(campaign.pk)})
+        return campaign
+
     if campaign.queue_built_at is None:
         build_queue(campaign)
 
@@ -337,14 +350,16 @@ def _hangup_live_calls(campaign):
     from apps.dialer.tasks import hangup_call
     from apps.telephony.models import CallLog
 
-    sids = (
+    calls = (
         CallLog.objects.unscoped()
         .filter(campaign=campaign, status__in=list(LIVE_CALL_STATES))
         .exclude(provider_call_sid__startswith="pending:")
-        .values_list("provider_call_sid", flat=True)
+        .values_list("provider", "provider_call_sid")
     )
-    for sid in sids:
-        hangup_call.delay(campaign.effective_provider, sid)
+    # Each call's own carrier: failover and toll-free calls are not on the
+    # campaign's.
+    for provider, sid in calls:
+        hangup_call.delay(provider, sid)
 
 
 def schedule_retry(queue_row, campaign, *, status: str) -> bool:

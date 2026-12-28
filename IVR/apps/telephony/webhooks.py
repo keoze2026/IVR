@@ -107,10 +107,13 @@ class BaseWebhookView(View):
         def _url(node_id: str) -> str:
             from django.conf import settings
 
+            # "<node>/whisper" is the message played to the agent on a transfer.
+            node, _, whisper = node_id.partition("/")
+            view = "whisper" if whisper == "whisper" else "gather"
             return (
                 f"{settings.PUBLIC_BASE_URL.rstrip('/')}"
-                f"/webhooks/{self.provider_name}/ivr/gather/"
-                f"?sid={sid}&node={node_id}"
+                f"/webhooks/{self.provider_name}/ivr/{view}/"
+                f"?sid={sid}&node={node}"
             )
 
         return _url
@@ -415,7 +418,10 @@ def _record_opt_out(state, sid: str, payload: dict):
         # Fall back to the durable path so the opt-out is not lost.
         from apps.telephony.tasks import record_opt_out_task
 
-        record_opt_out_task.delay(state.organization_id, state.to_number, sid)
+        record_opt_out_task.delay(
+            state.organization_id, state.to_number, sid,
+            state.campaign_id if payload.get("scope") == "campaign" else None,
+        )
 
 
 def _enqueue_event(sid: str, event_type: str, payload: dict, state):

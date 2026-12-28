@@ -13,6 +13,7 @@ from apps.dialer.providers.base import (
     ProviderAdapter,
     ProviderCallError,
     ProviderRateLimited,
+    request_failure,
 )
 
 logger = logging.getLogger("ivr.dialer")
@@ -96,7 +97,7 @@ class TwilioAdapter(ProviderAdapter):
         except (TwilioException, requests.RequestException) as exc:
             # Missing credentials, or Twilio could not be reached. Reported as a
             # carrier failure so the channel and the number are released.
-            raise ProviderCallError(str(exc), retryable=True) from exc
+            raise request_failure(exc, str(exc)) from exc
 
         return CallHandle(sid=call.sid, status=call.status or "queued")
 
@@ -134,6 +135,8 @@ class TwilioAdapter(ProviderAdapter):
         try:
             call = self.client.calls(sid).fetch()
         except TwilioRestException as exc:
+            if exc.status == 404:
+                return {}  # Twilio has no such call
             raise self._translate(exc) from exc
         return {
             "sid": call.sid,

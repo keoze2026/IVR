@@ -30,7 +30,7 @@ from django.utils import timezone
 
 from apps.common.enums import CampaignStatus, QueueState
 from apps.common.redis_clients import Keys, counters_redis
-from apps.dialer.limits import ChannelSemaphore, TokenBucket
+from apps.dialer.limits import TokenBucket, campaign_semaphore, org_bucket
 
 logger = logging.getLogger("ivr.dialer")
 
@@ -53,19 +53,18 @@ def _dial_mode_allowance(campaign, headroom: int) -> int:
       fixed  no extra metering — fill to the ceiling as fast as the token
              bucket allows.
 
-      pulse  one batch of `dial_batch_size` at the start of each
+      pulse  one batch of `dial_batch_size` from the start of each
              `dial_interval_seconds` window, then nothing until the next. A
-             NX key with the interval as its TTL is the whole mechanism: the
-             first tick of a window sets it and gets the batch; every later
-             tick in that window finds it set and gets zero.
+             per-window counter holds how many have gone out, so a batch bigger
+             than one second's rate carries on over the following ticks.
 
       ramp   the same batch per window, but released at scattered moments
-             rather than all on the beat. Each tick has a batch/interval chance
-             of letting one call out, and a per-window counter caps the total
-             so a run of lucky ticks cannot exceed the batch.
-    """
-    from apps.common.redis_clients import counters_redis
+             rather than all on the beat. Each tick lets out batch/interval
+             calls on average, and the same counter caps the total so a run of
+             lucky ticks cannot exceed the batch.
 
+    Only calls really dispatched are counted: see `_count_released`.
+    """
     mode = getattr(campaign, "dial_mode", "fixed")
     if mode == "fixed":
         return headroom
@@ -74,31 +73,62 @@ def _dial_mode_allowance(campaign, headroom: int) -> int:
     interval = max(1, int(campaign.dial_interval_seconds or 1))
     r = counters_redis()
 
+    # Opened on the window's first tick with its lifetime stamped once, so the
+    # count resets cleanly when the interval elapses.
+    counter = _window_key(campaign)
+    r.set(counter, 0, nx=True, ex=interval)
+    left = max(0, batch - int(r.get(counter) or 0))
+
     if mode == "pulse":
-        gate = f"pace:pulse:{campaign.pk}"
-        # set(nx, ex) is atomic: exactly one tick per window wins it.
-        if r.set(gate, 1, nx=True, ex=interval):
-            return batch
-        return 0
+        return left
 
     if mode == "ramp":
         import random
 
-        counter = f"pace:ramp:{campaign.pk}"
-        # Open the window on its first tick and stamp its lifetime once, so the
-        # count resets cleanly when the interval elapses.
-        if r.set(counter, 0, nx=True, ex=interval):
-            pass
-        sent = int(r.get(counter) or 0)
-        if sent >= batch:
-            return 0
-        # Expected `batch` releases spread across `interval` ticks.
-        if random.random() < batch / interval:  # noqa: S311 - jitter, not a secret
-            r.incr(counter)
-            return 1
-        return 0
+        per_tick = batch / interval
+        extra = random.random() < per_tick % 1  # noqa: S311 - jitter, not a secret
+        return min(left, int(per_tick) + int(extra))
 
     return headroom
+
+
+def _window_key(campaign) -> str:
+    return f"pace:window:{campaign.pk}"
+
+
+#: Adds only while the window is open. A plain INCRBY on an expired key would
+#: create one with no lifetime, and the campaign would never dial again.
+_COUNT_LUA = """
+if redis.call('EXISTS', KEYS[1]) == 1 then
+    return redis.call('INCRBY', KEYS[1], ARGV[1])
+end
+return 0
+"""
+
+
+def _count_released(campaign, dispatched: int) -> None:
+    if dispatched and getattr(campaign, "dial_mode", "fixed") != "fixed":
+        counters_redis().eval(_COUNT_LUA, 1, _window_key(campaign), dispatched)
+
+
+#: How long a campaign the carrier throttled runs slower before it is back to
+#: its own rate.
+SLOWDOWN_SECONDS = 600
+
+
+def slow_down(campaign_id) -> None:
+    """Halve the campaign's rate for a while; again if it is already slowed."""
+    client = counters_redis()
+    key = Keys.slowdown(campaign_id)
+    share = float(client.get(key) or 1.0)
+    client.set(key, max(share / 2, 0.05), ex=SLOWDOWN_SECONDS)
+
+
+def current_cps(campaign) -> float:
+    cps = campaign.effective_cps()
+    share = float(counters_redis().get(Keys.slowdown(campaign.pk)) or 1.0)
+    # Not below one call a second, unless the campaign itself is set lower.
+    return max(min(1.0, cps), cps * share)
 
 
 def pace(campaign) -> dict:
@@ -127,7 +157,19 @@ def pace(campaign) -> dict:
         report["reason"] = "window_closed_everywhere"
         return report
 
-    semaphore = ChannelSemaphore(campaign.pk, campaign.effective_channels())
+    from apps.campaigns.billing import wallet_allows
+
+    if not wallet_allows(campaign.organization_id):
+        report["reason"] = "wallet_empty"
+        return report
+
+    caller = campaign.caller_id
+    if not caller.is_available:
+        # Switched off, resting, or at its daily cap.
+        report["reason"] = "caller_id_unavailable"
+        return report
+
+    semaphore = campaign_semaphore(campaign)
     headroom = semaphore.available()
     if headroom <= 0:
         report["reason"] = "no_channel_headroom"
@@ -140,12 +182,15 @@ def pace(campaign) -> dict:
         report["reason"] = "mode_waiting"
         return report
 
-    cps = campaign.effective_cps()
+    cps = current_cps(campaign)
     # One tick is one second, so the per-tick ceiling is the CPS itself, with a
     # floor of 1 so that sub-1-CPS campaigns still make progress (the bucket
     # will simply grant 0 on most ticks).
     per_tick_cap = max(1, int(cps + 0.999))
     want = min(headroom, per_tick_cap, MAX_BATCH, mode_cap)
+    calls_left = caller.calls_left_today()
+    if calls_left is not None:
+        want = min(want, calls_left)
 
     bucket = TokenBucket(Keys.token_bucket(campaign.pk), cps)
     granted = bucket.take(want)
@@ -153,8 +198,18 @@ def pace(campaign) -> dict:
         report["reason"] = "no_tokens"
         return report
 
-    rows = claim_rows(campaign, granted)
+    # The organisation's rate is shared by all its campaigns.
+    org_tokens = org_bucket(campaign.organization)
+    allowed = org_tokens.take(granted)
+    bucket.give_back(granted - allowed)
+    if allowed <= 0:
+        report["reason"] = "no_org_tokens"
+        return report
+
+    rows = claim_rows(campaign, allowed)
     report["claimed"] = len(rows)
+    # A campaign with little left to dial must not use up the others' rate.
+    org_tokens.give_back(allowed - len(rows))
     if not rows:
         report["reason"] = "queue_empty"
         maybe_complete(campaign)
@@ -177,6 +232,7 @@ def pace(campaign) -> dict:
     if released:
         release_rows(released)
 
+    _count_released(campaign, dispatched)
     report["dispatched"] = dispatched
     return report
 
@@ -278,8 +334,7 @@ def maybe_complete(campaign) -> bool:
     if outstanding:
         return False
 
-    semaphore = ChannelSemaphore(campaign.pk, campaign.effective_channels())
-    if semaphore.live() > 0:
+    if campaign_semaphore(campaign).live() > 0:
         return False
 
     updated = Campaign.objects.unscoped().filter(

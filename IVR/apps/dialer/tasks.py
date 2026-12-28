@@ -15,6 +15,7 @@ call it cannot account for.
 from __future__ import annotations
 
 import logging
+import uuid
 
 from celery import shared_task
 from django.conf import settings
@@ -27,7 +28,7 @@ from apps.common.enums import (
     Disposition,
     QueueState,
 )
-from apps.dialer.limits import ChannelSemaphore
+from apps.dialer.limits import campaign_semaphore, trim_org_channels
 from apps.dialer.providers import get_provider
 from apps.dialer.providers.base import (
     ProviderAtCapacity,
@@ -48,6 +49,7 @@ logger = logging.getLogger("ivr.dialer")
 )
 def place_call(self, queue_row_id: str, reservation: str):
     """Place one outbound call for one claimed queue row."""
+    from apps.campaigns.billing import wallet_allows
     from apps.campaigns.models import CampaignContact
     from apps.compliance.services import is_dialable
     from apps.compliance.windows import is_within_window
@@ -67,7 +69,17 @@ def place_call(self, queue_row_id: str, reservation: str):
         return
 
     campaign, contact = row.campaign, row.contact
-    semaphore = ChannelSemaphore(campaign.pk, campaign.effective_channels())
+    semaphore = campaign_semaphore(campaign)
+
+    # The queue may hand over the same task twice, for instance after a worker
+    # died. Only a row that is still claimed, with no call open, may be dialled.
+    if row.state != QueueState.DIALING:
+        semaphore.release(reservation)
+        logger.info("dispatch for a row no longer claimed", extra={"row": queue_row_id})
+        return
+    if _has_open_call(row):
+        logger.warning("repeat dispatch ignored", extra={"row": queue_row_id})
+        return
 
     def abandon(state: str, disposition: str = "", reason: str = ""):
         semaphore.release(reservation)
@@ -86,6 +98,14 @@ def place_call(self, queue_row_id: str, reservation: str):
 
     if campaign.organization.is_suspended:
         abandon(QueueState.PENDING, reason="organization_suspended")
+        return
+
+    if not campaign.caller_id.is_available:
+        abandon(QueueState.PENDING, reason="caller_id_unavailable")
+        return
+
+    if not wallet_allows(campaign.organization_id):
+        abandon(QueueState.PENDING, reason="wallet_empty")
         return
 
     allowed, suppression_reason = is_dialable(campaign.organization_id, campaign, contact)
@@ -112,18 +132,33 @@ def place_call(self, queue_row_id: str, reservation: str):
     # arriving before our own response is processed still has something to
     # attach to (the carrier is genuinely that fast on short-code routes).
     initial_provider = campaign.effective_provider
-    call = CallLog.objects.create(
-        organization_id=campaign.organization_id,
-        campaign=campaign,
-        contact=contact,
-        flow_version_id=campaign.flow_version_id,
-        provider=initial_provider,
-        provider_call_sid=f"pending:{row.pk}",
-        from_number=campaign.caller_id.phone_e164,
-        to_number=contact.phone_e164,
-        attempt_number=row.attempts + 1,
-        stir_attestation=campaign.caller_id.attestation,
-    )
+    with transaction.atomic():
+        # Checked again under a lock, so two copies of this task running at the
+        # same moment cannot both get past here.
+        locked = (
+            CampaignContact.objects.unscoped().select_for_update()
+            .filter(pk=row.pk).first()
+        )
+        if locked is None or locked.state != QueueState.DIALING:
+            # Stopped, or suppressed by an opt-out, a moment ago.
+            semaphore.release(reservation)
+            return
+        if _has_open_call(row):
+            logger.warning("repeat dispatch ignored", extra={"row": queue_row_id})
+            return
+        call = CallLog.objects.create(
+            organization_id=campaign.organization_id,
+            campaign=campaign,
+            contact=contact,
+            flow_version_id=campaign.flow_version_id,
+            provider=initial_provider,
+            # Unique per attempt: a failed attempt keeps its placeholder.
+            provider_call_sid=f"pending:{uuid.uuid4()}",
+            from_number=campaign.caller_id.phone_e164,
+            to_number=contact.phone_e164,
+            attempt_number=row.attempts + 1,
+            stir_attestation=campaign.caller_id.attestation,
+        )
 
     from apps.dialer.routing import originate_with_failover
 
@@ -213,6 +248,17 @@ def place_call(self, queue_row_id: str, reservation: str):
     logger.info("call placed", extra={"campaign": str(campaign.pk), "sid": handle.sid})
 
 
+def _has_open_call(row) -> bool:
+    from apps.telephony.models import CallLog
+
+    return (
+        CallLog.objects.unscoped()
+        .filter(campaign_id=row.campaign_id, contact_id=row.contact_id,
+                status__in=list(LIVE_CALL_STATES))
+        .exists()
+    )
+
+
 def _url(path: str) -> str:
     return f"{settings.PUBLIC_BASE_URL.rstrip('/')}{path}"
 
@@ -251,6 +297,12 @@ def _record_originate_failure(call, row, exc, semaphore, reservation):
         )
     logger.warning("originate failed", extra={"code": exc.code,
                                               "retryable": exc.retryable})
+
+    # A refused caller ID or a carrier that is down fails here, before any call
+    # exists, so this is where autostop has to see it.
+    from apps.campaigns.pacer import record_outcome_for_autostop
+
+    record_outcome_for_autostop(campaign, failed=True)
 
 
 def _mark_throttled(campaign, reason: str):
@@ -309,13 +361,31 @@ def reconcile_live_channels():
             .exclude(provider_call_sid__startswith="pending:")
             .values_list("provider_call_sid", flat=True)
         )
-        semaphore = ChannelSemaphore(campaign.pk, campaign.effective_channels())
+        semaphore = campaign_semaphore(campaign)
         leaked = semaphore.reconcile(live)
         if leaked:
             reconciled[str(campaign.pk)] = leaked
             logger.info("released leaked channels",
                         extra={"campaign": str(campaign.pk), "count": leaked})
+
+    _trim_organisations()
     return reconciled
+
+
+def _trim_organisations():
+    from apps.accounts.models import Organization
+    from apps.telephony.models import CallLog
+
+    live: dict = {}
+    for org_id, sid in (
+        CallLog.objects.unscoped()
+        .filter(status__in=list(LIVE_CALL_STATES))
+        .exclude(provider_call_sid__startswith="pending:")
+        .values_list("organization_id", "provider_call_sid")
+    ):
+        live.setdefault(org_id, set()).add(sid)
+    for org_id in Organization.objects.values_list("id", flat=True):
+        trim_org_channels(org_id, live.get(org_id, set()))
 
 
 @shared_task(name="dialer.hangup_call", queue="dispatch")

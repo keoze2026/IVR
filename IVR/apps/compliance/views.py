@@ -84,6 +84,13 @@ class DNCEntryViewSet(TenantViewSetMixin, AuditedActionMixin, viewsets.ModelView
                 if entry is None:  # not the duplicate we assumed
                     raise
         if serializer.instance is None:
+            # Already listed. If that entry was temporary, it now runs as long
+            # as this request asks, but is never cut shorter.
+            until = serializer.validated_data.get("expires_at")
+            if entry.expires_at and (until is None or until > entry.expires_at):
+                entry.expires_at = until
+                entry.reason = serializer.validated_data["reason"]
+                entry.save(update_fields=["expires_at", "reason", "updated_at"])
             serializer.instance = entry
 
         # Make it effective immediately rather than within the cache TTL.

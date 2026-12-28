@@ -55,6 +55,16 @@ class CallerID(TenantModel):
                 return False
         return True
 
+    def calls_left_today(self) -> int | None:
+        """Calls this number may still place today, or None when uncapped."""
+        from django.utils import timezone
+
+        if not self.daily_call_cap:
+            return None
+        used = (self.calls_today
+                if self.calls_today_date == timezone.localdate() else 0)
+        return max(0, self.daily_call_cap - used)
+
 
 class Campaign(TenantModel):
     name = models.CharField(max_length=160)

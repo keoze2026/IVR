@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import time
 
 from redis.exceptions import RedisError
 
@@ -114,6 +115,15 @@ class TokenBucket:
             logger.exception("token bucket unavailable; denying", extra={"key": self.key})
             return 0
 
+    def give_back(self, n: int) -> None:
+        """Return tokens that were granted but not used. The next take caps them."""
+        if n <= 0:
+            return
+        try:
+            counters_redis().hincrbyfloat(self.key, "tokens", n)
+        except RedisError:  # pragma: no cover
+            logger.exception("failed to return tokens", extra={"key": self.key})
+
     def peek(self) -> float:
         try:
             value = counters_redis().hget(self.key, "tokens")
@@ -133,8 +143,12 @@ def campaign_bucket(campaign) -> TokenBucket:
 
 
 def org_bucket(organization) -> TokenBucket:
-    return TokenBucket(Keys.global_token_bucket(organization.pk),
-                       float(organization.max_cps))
+    from django.conf import settings
+
+    return TokenBucket(
+        Keys.global_token_bucket(organization.pk),
+        min(float(organization.max_cps), float(settings.GLOBAL_CPS_CEILING)),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -164,6 +178,16 @@ if live >= limit then
     return -1
 end
 
+-- The organisation's own ceiling, shared by all its campaigns.
+if KEYS[2] then
+    redis.call('ZREMRANGEBYSCORE', KEYS[2], '-inf', now - max_age)
+    if redis.call('ZCARD', KEYS[2]) >= tonumber(ARGV[5]) then
+        return -1
+    end
+    redis.call('ZADD', KEYS[2], now, member)
+    redis.call('EXPIRE', KEYS[2], ttl)
+end
+
 redis.call('ZADD', key, now, member)
 redis.call('EXPIRE', key, ttl)
 return limit - live - 1
@@ -171,15 +195,27 @@ return limit - live - 1
 
 
 class ChannelSemaphore:
-    """Ceiling on simultaneously live calls for one campaign."""
+    """
+    Ceiling on simultaneously live calls for one campaign.
+
+    Given an organisation, a call also takes one of that organisation's lines,
+    so several campaigns together cannot exceed what one of them may use.
+    """
 
     #: No legitimate outbound IVR call lasts this long. Anything still in the
     #: set after it is a lost callback, not a conversation.
     MAX_CALL_AGE_SECONDS = 4 * 3600
 
-    def __init__(self, campaign_id, limit: int):
+    def __init__(self, campaign_id, limit: int, *, org_id=None,
+                 org_limit: int | None = None):
         self.key = Keys.live_channels_members(campaign_id)
         self.limit = int(limit)
+        self.org_key = Keys.org_live_channels(org_id) if org_id else None
+        self.org_limit = int(org_limit or 0)
+
+    @property
+    def _keys(self) -> list[str]:
+        return [self.key, self.org_key] if self.org_key else [self.key]
 
     def acquire(self, member: str) -> bool:
         """Reserve a channel for `member` (the CampaignContact or call id)."""
@@ -188,9 +224,9 @@ class ChannelSemaphore:
             script = client.register_script(_ACQUIRE_LUA)
             result = int(
                 script(
-                    keys=[self.key],
+                    keys=self._keys,
                     args=[self.limit, member, self.MAX_CALL_AGE_SECONDS,
-                          self.MAX_CALL_AGE_SECONDS],
+                          self.MAX_CALL_AGE_SECONDS, self.org_limit],
                 )
             )
             return result >= 0
@@ -200,7 +236,9 @@ class ChannelSemaphore:
 
     def release(self, member: str) -> None:
         try:
-            counters_redis().zrem(self.key, member)
+            client = counters_redis()
+            for key in self._keys:
+                client.zrem(key, member)
         except RedisError:  # pragma: no cover
             logger.exception("failed to release channel")
 
@@ -217,10 +255,13 @@ class ChannelSemaphore:
             client = counters_redis()
             score = client.zscore(self.key, old_member)
             if score is None:
-                return
+                # Swept while the carrier was answering. The call is real, so
+                # it still has to be counted.
+                score = client.time()[0]
             pipe = client.pipeline()
-            pipe.zrem(self.key, old_member)
-            pipe.zadd(self.key, {new_member: score})
+            for key in self._keys:
+                pipe.zrem(key, old_member)
+                pipe.zadd(key, {new_member: score})
             pipe.execute()
         except RedisError:  # pragma: no cover
             logger.exception("failed to rename channel reservation")
@@ -233,7 +274,14 @@ class ChannelSemaphore:
             return self.limit
 
     def available(self) -> int:
-        return max(0, self.limit - self.live())
+        free = self.limit - self.live()
+        if self.org_key:
+            try:
+                free = min(free, self.org_limit
+                           - int(counters_redis().zcard(self.org_key)))
+            except RedisError:
+                return 0
+        return max(0, free)
 
     def members(self) -> list[str]:
         try:
@@ -253,13 +301,13 @@ class ChannelSemaphore:
             current = set(client.zrange(self.key, 0, -1))
             leaked = current - live_members
             if leaked:
-                client.zrem(self.key, *leaked)
+                for key in self._keys:
+                    client.zrem(key, *leaked)
             missing = live_members - current
             if missing:
-                import time
-
                 now = int(time.time())
-                client.zadd(self.key, {m: now for m in missing})
+                for key in self._keys:
+                    client.zadd(key, {m: now for m in missing})
             return len(leaked)
         except RedisError:  # pragma: no cover
             logger.exception("channel reconciliation failed")
@@ -271,4 +319,33 @@ class ChannelSemaphore:
 
 
 def campaign_semaphore(campaign) -> ChannelSemaphore:
-    return ChannelSemaphore(campaign.pk, campaign.effective_channels())
+    from django.conf import settings
+
+    return ChannelSemaphore(
+        campaign.pk,
+        campaign.effective_channels(),
+        org_id=campaign.organization_id,
+        org_limit=min(int(campaign.organization.max_concurrent_channels),
+                      int(settings.GLOBAL_CHANNEL_CEILING)),
+    )
+
+
+def trim_org_channels(org_id, live_members: set[str], *, min_age: int = 120) -> int:
+    """
+    Free an organisation's lines held by calls that are no longer live.
+
+    Covers campaigns that have stopped, which the per-campaign pass skips. Young
+    entries are left alone: they may be calls being placed right now.
+    """
+    key = Keys.org_live_channels(org_id)
+    try:
+        client = counters_redis()
+        old = client.zrangebyscore(key, "-inf",
+                                   client.time()[0] - min_age)
+        leaked = [m for m in old if m not in live_members]
+        if leaked:
+            client.zrem(key, *leaked)
+        return len(leaked)
+    except RedisError:  # pragma: no cover
+        logger.exception("organisation channel trim failed")
+        return 0

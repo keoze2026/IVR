@@ -92,6 +92,12 @@ def apply_status_callback(self, provider_name: str, sid: str, payload: dict):
     return {"sid": sid, "result": "applied", "status": incoming}
 
 
+#: Outcomes where nobody and nothing picked up.
+UNANSWERED = frozenset({
+    CallStatus.BUSY, CallStatus.NO_ANSWER, CallStatus.FAILED, CallStatus.CANCELED,
+})
+
+
 @shared_task(name="telephony.finalise_call", queue="events", acks_late=True)
 def finalise_call(call_id: str, status: str):
     """
@@ -99,7 +105,8 @@ def finalise_call(call_id: str, status: str):
     state into the durable record, resolve the disposition, and decide whether
     the contact earns another attempt.
     """
-    from apps.dialer.limits import ChannelSemaphore
+    from apps.campaigns.billing import charge_call
+    from apps.dialer.limits import campaign_semaphore
     from apps.ivr import state as call_state
 
     call = (
@@ -112,8 +119,7 @@ def finalise_call(call_id: str, status: str):
         return
 
     campaign = call.campaign
-    semaphore = ChannelSemaphore(campaign.pk, campaign.effective_channels())
-    semaphore.release(call.provider_call_sid)
+    campaign_semaphore(campaign).release(call.provider_call_sid)
 
     state = call_state.load(call.provider_call_sid)
     update = {}
@@ -128,6 +134,9 @@ def finalise_call(call_id: str, status: str):
         )
         if state.disposition:
             update["disposition"] = state.disposition
+        elif update["transferred_to"] and not state.data.get("transfer_status"):
+            # Sent to an agent and the call ended without a transfer result.
+            update["disposition"] = Disposition.TRANSFERRED
 
     if not update.get("disposition"):
         update["disposition"] = _infer_disposition(call, status)
@@ -138,6 +147,7 @@ def finalise_call(call_id: str, status: str):
     call_state.discard(call.provider_call_sid)
 
     _resolve_queue_row(call, campaign, status, update["disposition"], queue_row_id)
+    charge_call(call)
 
     from apps.telemetry.counters import incr
     from apps.telemetry.tasks import broadcast_campaign_kpis
@@ -150,9 +160,9 @@ def finalise_call(call_id: str, status: str):
 
     from apps.campaigns.pacer import maybe_complete, record_outcome_for_autostop
 
-    record_outcome_for_autostop(
-        campaign, failed=update["disposition"] == Disposition.UNREACHABLE
-    )
+    # By call status, not disposition: a call an answering machine picked up is
+    # "unreachable" to the operator, but the line is working.
+    record_outcome_for_autostop(campaign, failed=status in UNANSWERED)
     maybe_complete(campaign)
 
 
@@ -170,6 +180,12 @@ def _resolve_queue_row(call, campaign, status, disposition, queue_row_id):
             .first()
         )
     if row is None:
+        return
+    if (CallLog.objects.unscoped()
+            .filter(campaign=campaign, contact_id=call.contact_id,
+                    created_at__gt=call.created_at)
+            .exclude(pk=call.pk).exists()):
+        # A repeat of an older call's close-out; the row belongs to a newer one.
         return
 
     if disposition == Disposition.OPTED_OUT:
@@ -194,8 +210,7 @@ def _resolve_queue_row(call, campaign, status, disposition, queue_row_id):
 
 def _infer_disposition(call, status: str) -> str:
     """Fall back to the carrier's technical outcome when the IVR left none."""
-    if status in {CallStatus.BUSY, CallStatus.NO_ANSWER, CallStatus.FAILED,
-                  CallStatus.CANCELED}:
+    if status in UNANSWERED:
         return Disposition.UNREACHABLE
     if call.answered_by in MACHINE_ANSWERS:
         return Disposition.VOICEMAIL
@@ -402,12 +417,20 @@ _RECORDING_COPIERS = {
 
 
 @shared_task(name="telephony.record_opt_out", queue="events", acks_late=True,
-             max_retries=10, default_retry_delay=10)
-def record_opt_out_task(organization_id: str, e164: str, sid: str = ""):
+             autoretry_for=(Exception,), retry_backoff=5, retry_backoff_max=600,
+             max_retries=10)
+def record_opt_out_task(organization_id: str, e164: str, sid: str = "",
+                        campaign_id: str | None = None):
     """Durable fallback for the synchronous opt-out path."""
+    from apps.campaigns.models import Campaign
     from apps.compliance.services import record_opt_out
 
-    record_opt_out(organization_id, e164, notes=f"IVR opt-out (call {sid})")
+    # A campaign deleted since leaves this empty, which blocks the number
+    # everywhere rather than nowhere.
+    scope = (Campaign.objects.unscoped().filter(pk=campaign_id).first()
+             if campaign_id else None)
+    record_opt_out(organization_id, e164, scope_campaign=scope,
+                   notes=f"IVR opt-out (call {sid})")
 
 
 # ---------------------------------------------------------------------------
@@ -420,7 +443,8 @@ def sweep_stuck_calls(max_age_minutes: int | None = None):
 
     Every lost `completed` callback is a leaked channel and a queue row stuck
     in `dialing` forever. The semaphore heals itself on a four-hour horizon;
-    this closes the gap by asking the carrier directly what happened.
+    this closes the gap by asking the carrier directly what happened. A call the
+    carrier says is still up is left alone, however long it has been running.
 
     The window comes from ``settings.STUCK_CALL_SWEEP_MINUTES`` unless a caller
     passes one explicitly. It is a setting rather than a constant because it is
@@ -429,52 +453,140 @@ def sweep_stuck_calls(max_age_minutes: int | None = None):
     """
     from django.conf import settings
 
-    from apps.campaigns.models import CampaignContact
     from apps.common.enums import LIVE_CALL_STATES
+    from apps.dialer.limits import ChannelSemaphore
     from apps.dialer.providers import get_provider
 
     if max_age_minutes is None:
         max_age_minutes = getattr(settings, "STUCK_CALL_SWEEP_MINUTES", 15)
 
-    cutoff = timezone.now() - timezone.timedelta(minutes=max_age_minutes)
+    now = timezone.now()
+    cutoff = now - timezone.timedelta(minutes=max_age_minutes)
+    # Past this age no call is real, whatever the carrier's API is doing.
+    give_up = now - timezone.timedelta(seconds=ChannelSemaphore.MAX_CALL_AGE_SECONDS)
     stuck = (
         CallLog.objects.unscoped()
         .filter(status__in=list(LIVE_CALL_STATES), created_at__lt=cutoff)
         .exclude(provider_call_sid__startswith="pending:")
-        .select_related("campaign")[:500]
+        # Least recently checked first, so long calls do not fill every batch.
+        .order_by("updated_at")[:500]
     )
 
     swept = 0
     for call in stuck:
+        provider = get_provider(call.provider)
+        record = CallLog.objects.unscoped().filter(pk=call.pk)
         try:
-            remote = get_provider(call.provider).fetch_call(call.provider_call_sid)
+            remote = provider.fetch_call(call.provider_call_sid)
         except Exception:  # noqa: BLE001
+            # Not knowing is no reason to end what may be a live conversation.
+            logger.warning("stuck call lookup failed",
+                           extra={"sid": call.provider_call_sid})
+            if call.created_at > give_up:
+                record.update(updated_at=now)
+                continue
             remote = {}
         status = (remote.get("status") or "").lower()
-        resolved = (
-            get_provider(call.provider).normalise_status(status)
-            if status else CallStatus.FAILED
-        )
-        CallLog.objects.unscoped().filter(pk=call.pk).update(
+        resolved = provider.normalise_status(status) if status else CallStatus.FAILED
+        if resolved in LIVE_CALL_STATES:
+            if call.created_at > give_up:
+                record.update(updated_at=now)
+                continue
+            resolved = CallStatus.FAILED
+        record.update(
             status=resolved,
-            ended_at=call.ended_at or timezone.now(),
+            ended_at=call.ended_at or now,
             duration_seconds=call.duration_seconds or _int(remote.get("duration")),
             error_message=call.error_message or "Swept: no terminal callback received",
         )
         finalise_call.delay(str(call.pk), resolved)
         swept += 1
 
-    # Queue rows claimed but never dialled — a dispatch worker died between the
-    # claim and the originate.
-    orphan_cutoff = timezone.now() - timezone.timedelta(minutes=15)
-    released = CampaignContact.objects.unscoped().filter(
-        state=QueueState.DIALING, claimed_at__lt=orphan_cutoff
-    ).update(state=QueueState.PENDING, claimed_at=None)
+    unknown = _close_unknown_dials(now)
+    released = _release_orphaned_rows(now)
 
-    if swept or released:
+    if swept or released or unknown:
         logger.info("swept stuck calls",
-                    extra={"calls": swept, "queue_rows": released})
+                    extra={"calls": swept, "queue_rows": released,
+                           "unknown_dials": unknown})
     return {"calls": swept, "queue_rows_released": released}
+
+
+#: How long a queue row may sit claimed before something has gone wrong.
+ORPHAN_AFTER = timezone.timedelta(minutes=15)
+
+
+def _close_unknown_dials(now) -> int:
+    """
+    Close dials whose worker died before writing down the carrier's answer.
+
+    The person may have been called, so the attempt is counted and the number is
+    not dialled again.
+    """
+    from django.db.models import F
+
+    from apps.campaigns.models import CampaignContact
+    from apps.common.enums import LIVE_CALL_STATES
+
+    closed = 0
+    for call in CallLog.objects.unscoped().filter(
+        status__in=list(LIVE_CALL_STATES), created_at__lt=now - ORPHAN_AFTER,
+        provider_call_sid__startswith="pending:",
+    )[:500]:
+        with transaction.atomic():
+            CallLog.objects.unscoped().filter(pk=call.pk).update(
+                status=CallStatus.FAILED, disposition=Disposition.UNREACHABLE,
+                ended_at=now, error_message="Swept: dial outcome unknown",
+            )
+            CampaignContact.objects.unscoped().filter(
+                campaign_id=call.campaign_id, contact_id=call.contact_id,
+                state=QueueState.DIALING,
+            ).update(
+                state=QueueState.FAILED, attempts=F("attempts") + 1,
+                last_attempt_at=call.created_at, claimed_at=None,
+                final_disposition=Disposition.UNREACHABLE,
+            )
+        closed += 1
+    return closed
+
+
+def _release_orphaned_rows(now) -> int:
+    """
+    Deal with queue rows claimed long ago that have no call open.
+
+    Never dialled: back in the queue. Dialled and finished, but never closed
+    out: close it out again. Putting that one back would call the person again.
+    """
+    from django.db.models import Exists, F, OuterRef, Q
+
+    from apps.campaigns.models import CampaignContact
+    from apps.common.enums import LIVE_CALL_STATES
+
+    open_call = CallLog.objects.unscoped().filter(
+        campaign_id=OuterRef("campaign_id"), contact_id=OuterRef("contact_id"),
+        status__in=list(LIVE_CALL_STATES),
+    )
+    stale = CampaignContact.objects.unscoped().filter(
+        ~Exists(open_call),
+        state=QueueState.DIALING, claimed_at__lt=now - ORPHAN_AFTER,
+    )
+    never_dialled = (Q(last_attempt_at__isnull=True)
+                     | Q(last_attempt_at__lt=F("claimed_at")))
+    released = stale.filter(never_dialled).update(
+        state=QueueState.PENDING, claimed_at=None
+    )
+
+    for row in stale.exclude(never_dialled)[:500]:
+        call = (
+            CallLog.objects.unscoped()
+            .filter(campaign_id=row.campaign_id, contact_id=row.contact_id)
+            .order_by("-created_at").first()
+        )
+        # A recent ending is still on its way through the events queue.
+        if (call and call.ended_at
+                and call.ended_at < now - timezone.timedelta(minutes=5)):
+            finalise_call.delay(str(call.pk), call.status)
+    return released
 
 
 @shared_task(name="telephony.reconcile_costs", queue="maintenance")

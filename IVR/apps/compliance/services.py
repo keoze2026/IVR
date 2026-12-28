@@ -43,31 +43,31 @@ def bulk_suppression_check(org_id, phone_hashes: list[str]) -> dict[str, str]:
 
 def is_dialable(org_id, campaign, contact) -> tuple[bool, str]:
     """Authoritative pre-dial gate. Cheap path first, expensive path last."""
-    key = f"{org_id}:{contact.phone_hash}"
-    cached = redis_cache.get(key)
-    if cached is not None:
-        return (False, cached) if cached else _consent_gate(org_id, campaign, contact)
-
-    hit = (
+    blocks = (
         DNCEntry.objects.unscoped()
         .filter(
             Q(organization_id=org_id) | Q(is_global=True),
             phone_hash=contact.phone_hash,
         )
-        .filter(Q(scope_campaign__isnull=True) | Q(scope_campaign=campaign))
         .filter(Q(expires_at__isnull=True) | Q(expires_at__gt=timezone.now()))
         .values_list("reason", flat=True)
-        .first()
     )
 
-    if hit:
+    # The cache is shared by all the organisation's campaigns, so it holds only
+    # what applies to all of them. record_opt_out() deletes the key, so a cached
+    # "clean" answer never outlives an opt-out by more than that round trip.
+    key = f"{org_id}:{contact.phone_hash}"
+    hit = redis_cache.get(key)
+    if hit is None:
+        hit = blocks.filter(scope_campaign__isnull=True).first() or ""
         redis_cache.set(key, hit, DNC_TTL)
+    if hit:
         return False, hit
 
-    # Only the *negative* result is cached. A positive suppression is written
-    # through immediately by record_opt_out(), so a cached "clean" answer can
-    # never outlive an opt-out by more than the round trip of that delete.
-    redis_cache.set(key, "", DNC_TTL)
+    # A block on this campaign alone, read fresh every time.
+    hit = blocks.filter(scope_campaign=campaign).first()
+    if hit:
+        return False, hit
     return _consent_gate(org_id, campaign, contact)
 
 
@@ -139,6 +139,8 @@ def record_opt_out(
             "reason": reason,
             "source_call": call,
             "notes": notes,
+            # An old temporary block must not end this one.
+            "expires_at": None,
         },
     )
 

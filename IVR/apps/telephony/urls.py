@@ -9,7 +9,7 @@ callback can never be verified against the wrong provider's key.
 from django.http import HttpResponseNotFound
 from django.urls import path, re_path
 
-from apps.telephony.media import PromptMediaView
+from apps.telephony.media import PromptMediaView, SpeechMediaView
 from apps.telephony.webhooks import (
     AMDView,
     IVREntryView,
@@ -34,6 +34,8 @@ urlpatterns = [
     # public HTTPS URL instead of an internal presigned MinIO link.
     path("media/prompt/<uuid:asset_id>/", PromptMediaView.as_view(),
          name="prompt-media"),
+    path("media/speech/<str:token>/", SpeechMediaView.as_view(),
+         name="speech-media"),
     # A misconfigured carrier console entry should say what is wrong rather
     # than return a bare 404 that looks like an outage.
     path("", lambda request: HttpResponseNotFound(

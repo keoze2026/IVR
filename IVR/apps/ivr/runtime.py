@@ -153,9 +153,7 @@ def prompt_verbs(prompt: dict, flow: dict, node_id: str, context: dict,
             flow["definition"].get("default_locale", "en")
         )
         if s3_key and s3_key != DYNAMIC:
-            from apps.common.storage import signed_url
-
-            return [Verb("Play", {"url": signed_url(settings.S3_BUCKET_PROMPTS, s3_key)})]
+            return [Verb("Play", {}, _speech_url(s3_key))]
         if s3_key != DYNAMIC:
             # Not rendered yet — fall back to live speech rather than silence,
             # and say so loudly, because this costs money on every call.
@@ -176,6 +174,20 @@ def _say(prompt: dict, context: dict, locale: str) -> Verb:
     if prompt.get("voice") in ("man", "woman"):
         attrs["voice"] = prompt["voice"]
     return Verb("Say", attrs, render_text(prompt.get("text", ""), context))
+
+
+def _speech_url(s3_key: str) -> str:
+    """Where the carrier can fetch a pre-rendered speech file."""
+    base = (settings.PUBLIC_BASE_URL or "").rstrip("/")
+    if settings.AWS_S3_ENDPOINT_URL and base:
+        # Our own object store sits on a private address; go through the app.
+        from apps.telephony.media import speech_token
+
+        return f"{base}/webhooks/media/speech/{speech_token(s3_key)}/"
+
+    from apps.common.storage import signed_url
+
+    return signed_url(settings.S3_BUCKET_PROMPTS, s3_key)
 
 
 def _asset_url(asset_id) -> str:
@@ -362,7 +374,8 @@ def _plan_transfer(plan, flow, node_id, node, state, context, action_url_for,
     plan.add(dial)
     plan.effect("transfer_started", endpoint_id=str(endpoint.pk),
                 destination=endpoint.destination)
-    state.set_disposition(Disposition.TRANSFERRED)
+    # Not "transferred" yet: that is recorded when the agent leg reports back.
+    # The first disposition wins, so setting it here would hide a failed one.
 
 
 def _plan_opt_out(plan, flow, node_id, node, state, context, action_url_for, locale, depth):

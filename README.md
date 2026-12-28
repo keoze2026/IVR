@@ -26,6 +26,7 @@ compliance envelope**, and every architectural decision is subordinate to that.
 | [`IVR/`](./IVR) | Django 5.2 backend — DRF, Celery, Channels, PostgreSQL 16, Redis 7 |
 | [`client/`](./client) | React + TypeScript operator portal, and the BFF that fronts it |
 | [`docs/`](./docs) | Cross-cutting docs: API gaps, frontend architecture |
+| [`PROJECT_STATUS.md`](./PROJECT_STATUS.md) | Current state, open issues and next steps. Read it first |
 
 ### Backend
 
@@ -119,7 +120,24 @@ and compliance officers: up to 50,000 calls, newest first, numbers masked.
 
 **Carrier limits.** When every carrier line is busy, the number goes back in the
 queue and is retried after a few seconds. A campaign the carrier slows down
-resumes by itself after about a minute.
+resumes by itself after a few minutes, at half speed for ten minutes and then at
+its own speed. The saved speed setting is not changed. All campaigns of one
+organisation share that organisation's speed and line limits. A caller ID that is
+switched off, resting or at its daily cap is not dialled from.
+
+**One call per dial.** If a carrier does not answer a dial request, the number is
+marked failed and is not dialled again, there or through the other carrier,
+because it may already be ringing. The stuck-call check leaves a call alone while
+the carrier says it is live or cannot be asked, for up to four hours.
+
+**Scheduled start.** "Create and start" with a future start time puts the job in
+`scheduled`, and it starts at that time. Pressing Start before then runs it
+immediately. "Save as draft" never starts by itself.
+
+**Wallet billing.** Off by default. With `WALLET_BILLING_ENABLED=true`, each
+finished call is charged to the wallet by the longest matching tariff, and
+dialling stops at a zero balance. Wallets start at zero, so top up and set
+tariffs before turning it on.
 
 **Alerts and backups.** On the server, `IVR/deploy/monitor.sh` checks the site,
 webhook, services, disk and backup age every five minutes and sends a message
@@ -259,11 +277,10 @@ backend behaviour that will otherwise be mistaken for a frontend bug.
 
 ## ⚠️ Security note
 
-`IVR/.env` is **committed to this repository** with a live `DJANGO_SECRET_KEY`
-and `PHONE_HASH_PEPPER`, and there is no `.gitignore` under `IVR/`, so 136
-`.pyc` files are tracked too.
+`IVR/.env` is no longer tracked, but an old copy is still in the git history with
+a `DJANGO_SECRET_KEY` and `PHONE_HASH_PEPPER`.
 
-Both secrets should be rotated and the file untracked — but note that rotating
+Both secrets should be rotated — but note that rotating
 `PHONE_HASH_PEPPER` invalidates every stored `phone_hash`, which is what
 suppression matching, cross-tenant DNC checks and erasure verification all run
 on. Free on an empty database; **silently breaks DNC on a populated one**.

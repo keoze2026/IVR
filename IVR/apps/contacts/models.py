@@ -88,6 +88,8 @@ class Contact(TenantModel):
         constraints = [
             models.UniqueConstraint(
                 fields=["contact_list", "phone_e164"],
+                # Erasure blanks the number; several people may be erased.
+                condition=~models.Q(phone_e164=""),
                 name="uniq_contact_per_list",
             ),
         ]
