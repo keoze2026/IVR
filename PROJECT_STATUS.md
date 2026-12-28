@@ -1,7 +1,7 @@
 # Project Status
 
-**Snapshot:** 2026-12-28, branch `fix/audit-issues`, fixes in commit `7eb6271`, pull request #1
-into `main`. GitHub CI passed on `7eb6271`. Not merged or deployed.
+**Snapshot:** 2026-12-28, branch `main`, commit `64636e3` (pull request #1 merged, CI passed).
+Not deployed: the live server still runs the older code.
 
 Read this file before doing anything. Update it, and `README.md`, after every change.
 
@@ -9,12 +9,11 @@ Read this file before doing anything. Update it, and `README.md`, after every ch
 
 - Backend tests: 322 pass, 38 of them new in `IVR/tests/test_audit_fixes.py`. Lint passes.
 - Portal: not changed; type check, 24 tests and build passed on `c383296`.
-- CI fails on `main` (`c383296`, lint). Pull request #1 fixes the cause.
 - New migration: `contacts/0003_contact_unique_unless_erased`. Deploying runs it.
 - New setting: `WALLET_BILLING_ENABLED`, off by default.
 - None of the fixes has been tried on a real call.
 
-## Fixed on 2026-12-23 (in pull request #1)
+## Fixed on 2026-12-23 (merged in pull request #1)
 
 - Calls: C1 to C6. A number is dialled once per attempt, live calls are left alone, and
   limits are shared across the organisation.
@@ -67,8 +66,9 @@ Toll-free routing, the Telnyx call path, live transfer, machine message.
 
 ## Next steps
 
-1. Merge pull request #1, deploy, and make one test call on each carrier.
-2. S1: rotate the old secrets and make the repository private.
+1. Deploy `main` (waiting for server access), then make one test call on each carrier.
+2. S1: rotate the old secrets and make the repository private. First check how the server
+   downloads the code; if it does so without signing in, a private repository stops updates.
 3. Owner decisions: L5 (consent), L6 (country limits), F9 (wallet billing).
 4. Check campaign speeds (see above).
 5. F11 to F13: build or remove.
