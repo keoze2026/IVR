@@ -365,6 +365,10 @@ CARRIER_CIRCUIT_BREAKER_COOLDOWN = env_int("CARRIER_CIRCUIT_BREAKER_COOLDOWN", 6
 GLOBAL_CPS_CEILING = float(env("GLOBAL_CPS_CEILING", "50"))
 GLOBAL_CHANNEL_CEILING = env_int("GLOBAL_CHANNEL_CEILING", 500)
 
+# Charge finished calls to the organisation's wallet by tariff, and stop dialling
+# at zero. Off by default: wallets start at zero, so top up BEFORE turning it on.
+WALLET_BILLING_ENABLED = env_bool("WALLET_BILLING_ENABLED", False)
+
 
 # --------------------------------------------------------------------------
 # Object storage

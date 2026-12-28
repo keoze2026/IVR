@@ -302,6 +302,7 @@ Each raises or logs explicitly rather than silently doing nothing.
 | `PHONE_HASH_PEPPER` | Peppers every `phone_hash`. **Rotating it orphans every suppression record.** Treat as permanent |
 | `TENANCY_STRICT` | Unscoped tenant queryset raises (default on in dev) instead of logging critical |
 | `GLOBAL_CPS_CEILING` / `GLOBAL_CHANNEL_CEILING` | Platform-wide clamps applied on top of per-org and per-campaign limits |
+| `WALLET_BILLING_ENABLED` | Charges calls to the wallet and stops dialling at zero. Default off; top up wallets first |
 | `WEBHOOK_IP_ALLOWLIST` | Carrier CIDRs. Empty disables the check; signatures still apply |
 | `WEBHOOK_VERIFY_SIGNATURES` | Only togglable in dev, and it warns loudly when off |
 | `CALL_EVENT_RETENTION_DAYS` | Drives which raw-event partitions get dropped |

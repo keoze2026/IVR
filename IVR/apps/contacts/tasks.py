@@ -234,6 +234,7 @@ def erase_number(organization_id: str, e164: str):
             "phone_e164": "",
             "reason": "erasure_request",
             "notes": "Erasure request; plaintext removed, suppression permanent.",
+            "expires_at": None,
         },
     )
 

@@ -3,12 +3,18 @@
 from __future__ import annotations
 
 import logging
+import random
 
 from celery import shared_task
 from django.utils import timezone
 
 from apps.campaigns.models import Campaign
-from apps.campaigns.pacer import acquire_tick_lock, pace, release_tick_lock
+from apps.campaigns.pacer import (
+    acquire_tick_lock,
+    pace,
+    release_tick_lock,
+    slow_down,
+)
 from apps.common.enums import CampaignStatus
 
 logger = logging.getLogger("ivr.dialer")
@@ -28,6 +34,8 @@ def pacer_tick():
         .filter(status=CampaignStatus.RUNNING)
         .values_list("id", flat=True)
     )
+    # Campaigns of one organisation share its rate; no one goes first every time.
+    random.shuffle(campaign_ids)
     for campaign_id in campaign_ids:
         pace_campaign.apply_async(args=[str(campaign_id)], queue="pacer", expires=5)
     return len(campaign_ids)
@@ -68,7 +76,7 @@ def promote_scheduled():
     unpublished in the days between scheduling and starting.
     """
     from apps.campaigns.services import start, stop
-    from apps.common.exceptions import ComplianceError
+    from apps.common.exceptions import CampaignStateError, ComplianceError
 
     now = timezone.now()
     started, stopped, blocked = 0, 0, []
@@ -88,6 +96,9 @@ def promote_scheduled():
             )
             logger.warning("scheduled campaign blocked by preflight",
                            extra={"campaign": str(campaign.pk)})
+        except CampaignStateError:
+            # Started or stopped by someone else in the meantime.
+            continue
 
     expired = Campaign.objects.unscoped().filter(
         status__in=[CampaignStatus.RUNNING, CampaignStatus.THROTTLED,
@@ -117,19 +128,18 @@ def recover_throttled(max_age_minutes: int = 5):
 
     Deliberately conservative: THROTTLED means the carrier told us we were
     going too fast, and the correct response is to wait, not to immediately
-    re-test the limit at the same rate.
+    re-test the limit at the same rate. It comes back at half its rate for ten
+    minutes, then returns to the rate it was given; the setting is not changed.
     """
     cutoff = timezone.now() - timezone.timedelta(minutes=max_age_minutes)
     recovered = 0
     for campaign in Campaign.objects.unscoped().filter(
         status=CampaignStatus.THROTTLED, updated_at__lte=cutoff
     ):
+        slow_down(campaign.pk)
         Campaign.objects.unscoped().filter(pk=campaign.pk).update(
             status=CampaignStatus.RUNNING,
             pause_reason="",
-            # Halve the configured rate on recovery, but not below one call a
-            # second; an operator who wants the original rate back can set it.
-            cps_limit=max(min(1.0, campaign.cps_limit), campaign.cps_limit / 2),
         )
         recovered += 1
         logger.info("campaign recovered from throttle",

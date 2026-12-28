@@ -43,11 +43,11 @@ _missing = [k for k in _REQUIRED if not os.environ.get(k)]
 if _missing:
     raise RuntimeError(f"Missing required settings: {', '.join(_missing)}")
 
-if os.environ["PHONE_HASH_PEPPER"] == "dev-pepper-change-me":
+if os.environ["PHONE_HASH_PEPPER"] == "dev-pepper-change-me":  # noqa: S105
     raise RuntimeError("PHONE_HASH_PEPPER is still the development default")
 
-if os.environ["DJANGO_SECRET_KEY"] == "insecure-dev-key-do-not-use-in-production":
+if os.environ["DJANGO_SECRET_KEY"] == "insecure-dev-key-do-not-use-in-production":  # noqa: S105
     raise RuntimeError("DJANGO_SECRET_KEY is still the development default")
 
-if os.environ["POSTGRES_PASSWORD"] == "ivr":
+if os.environ["POSTGRES_PASSWORD"] == "ivr":  # noqa: S105
     raise RuntimeError("POSTGRES_PASSWORD is still the development default")

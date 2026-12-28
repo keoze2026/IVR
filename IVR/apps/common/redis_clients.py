@@ -101,6 +101,11 @@ class Keys:
         return f"autostop:{campaign_id}"
 
     @staticmethod
+    def slowdown(campaign_id) -> str:
+        """Temporary share of the campaign's rate, after the carrier throttled it."""
+        return f"slowdown:{campaign_id}"
+
+    @staticmethod
     def flow_cache(flow_version_id) -> str:
         return f"flow:{flow_version_id}"
 

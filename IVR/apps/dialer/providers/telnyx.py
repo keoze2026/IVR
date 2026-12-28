@@ -24,6 +24,7 @@ from apps.dialer.providers.base import (
     ProviderAtCapacity,
     ProviderCallError,
     ProviderRateLimited,
+    request_failure,
 )
 
 logger = logging.getLogger("ivr.dialer")
@@ -158,9 +159,9 @@ class TelnyxAdapter(ProviderAdapter):
                 url, data=data, headers=self._headers, timeout=TIMEOUT
             )
         except requests.Timeout as exc:
-            raise ProviderCallError("Telnyx request timed out", retryable=True) from exc
+            raise request_failure(exc, "Telnyx request timed out") from exc
         except requests.RequestException as exc:
-            raise ProviderCallError(str(exc), retryable=True) from exc
+            raise request_failure(exc, str(exc)) from exc
 
         if response.status_code == 404 and tolerate_404:
             return {}

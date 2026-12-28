@@ -21,6 +21,7 @@ from apps.dialer.providers.base import (
     ProviderAdapter,
     ProviderAtCapacity,
     ProviderCallError,
+    ProviderOutcomeUnknown,
     ProviderRateLimited,
 )
 
@@ -48,6 +49,10 @@ def is_failover_eligible(exc: Exception) -> bool:
     Determine if an originate exception is a carrier-side failure eligible
     for automatic failover to a backup carrier.
     """
+    if isinstance(exc, ProviderOutcomeUnknown):
+        # The first carrier may already be ringing this person.
+        return False
+
     if isinstance(exc, ProviderRateLimited):
         return True
 
@@ -215,7 +220,7 @@ def originate_with_failover(
 
             eligible = is_failover_eligible(exc)
             # A number that can never be reached says nothing about the carrier.
-            if eligible:
+            if eligible or isinstance(exc, ProviderOutcomeUnknown):
                 circuit_breaker.record_failure(
                     provider_name,
                     exc,

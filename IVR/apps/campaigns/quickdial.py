@@ -505,7 +505,8 @@ class QuickDialView(APIView):
                 start(campaign, user=request.user, force=True)
                 campaign.refresh_from_db()
                 result["status"] = campaign.status
-                result["started"] = True
+                # False when it is waiting for its scheduled time.
+                result["started"] = campaign.status == "running"
             except ComplianceError as exc:
                 # Built but not started: return why, and leave it as a draft the
                 # operator can launch from the campaign screen once resolved.

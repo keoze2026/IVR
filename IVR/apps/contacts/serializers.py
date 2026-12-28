@@ -66,6 +66,14 @@ class ContactSerializer(UnscopedUniqueValidatorsMixin, serializers.ModelSerializ
         validated_data["phone_hash"] = phone_hash(validated_data["phone_e164"])
         return super().create(validated_data)
 
+    def update(self, instance, validated_data):
+        from apps.common.utils import phone_hash
+
+        # Do-not-call checks match on the hash; it has to follow the number.
+        if "phone_e164" in validated_data:
+            validated_data["phone_hash"] = phone_hash(validated_data["phone_e164"])
+        return super().update(instance, validated_data)
+
 
 class ContactUploadSerializer(serializers.Serializer):
     """

@@ -36,6 +36,27 @@ class ProviderAtCapacity(ProviderRateLimited):
     """
 
 
+class ProviderOutcomeUnknown(ProviderCallError):
+    """
+    The request was sent but no answer came back.
+
+    The carrier may be ringing the person already, so dialling again, here or
+    through another carrier, could call them twice.
+    """
+
+
+def request_failure(exc: Exception, message: str) -> ProviderCallError:
+    """The right error for a request that failed on the network."""
+    import requests
+    from urllib3.exceptions import ProtocolError
+
+    cut_off = (isinstance(exc, requests.ConnectionError) and exc.args
+               and isinstance(exc.args[0], ProtocolError))
+    if isinstance(exc, requests.ReadTimeout) or cut_off:
+        return ProviderOutcomeUnknown(message)
+    return ProviderCallError(message, retryable=True)
+
+
 @dataclass
 class CallHandle:
     sid: str

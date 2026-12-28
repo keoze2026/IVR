@@ -372,7 +372,10 @@ class EmployeeSerializer(serializers.ModelSerializer):
             "id", "username", "first_name", "last_name", "email", "role",
             "organization", "is_active", "last_seen_at", "full_name", "has_code",
         ]
-        read_only_fields = ["id", "last_seen_at", "full_name", "has_code"]
+        # Writable, `organization` would let an owner move someone into another
+        # customer's account.
+        read_only_fields = ["id", "organization", "last_seen_at", "full_name",
+                            "has_code"]
 
     def get_full_name(self, obj) -> str:
         return f"{obj.first_name} {obj.last_name}".strip() or obj.username

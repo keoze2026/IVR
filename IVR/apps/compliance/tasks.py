@@ -158,6 +158,11 @@ def apply_suppression_batch(org_id, numbers: list[str], *, reason: str,
             DNCEntry.objects.bulk_create(entries, batch_size=1000,
                                          ignore_conflicts=True)
             entries_added += len(set(digests)) - already
+            # Numbers already listed under a temporary block become permanent.
+            DNCEntry.objects.unscoped().filter(
+                organization_id=org_id, phone_hash__in=digests,
+                scope_campaign__isnull=True, expires_at__isnull=False,
+            ).update(expires_at=None, reason=reason)
 
             contacts_flagged += Contact.objects.unscoped().filter(
                 organization_id=org_id, phone_hash__in=digests, is_suppressed=False

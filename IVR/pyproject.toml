@@ -33,6 +33,8 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 # S314: tests parse XML we generated ourselves to prove it is well-formed.
 "tests/*" = ["S105", "S106", "PLR2004", "S314"]
+# F811: pytest fixtures imported from another test module look like redefinitions.
+"tests/test_audit_fixes.py" = ["F811"]
 "config/settings/*" = ["F403", "F405"]
 # S105 flags the embedded Lua source as a "hardcoded password". A noqa cannot
 # go on the assignment line without landing inside the string literal, where
