@@ -237,6 +237,9 @@ Or bring the whole stack up:
 docker compose -f IVR/deploy/docker-compose.yml up
 ```
 
+Every container, including the database and Redis, starts again by itself after a server reboot.
+`/readyz` shows whether the backend can reach both; `/bff/health` checks the portal only.
+
 ### Carriers
 
 Telnyx needs four values in `IVR/.env`:

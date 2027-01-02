@@ -1,29 +1,35 @@
 # Project Status
 
-**Snapshot:** 2027-01-02, branch `feat/company-checklist`. The owner reports that the code up to
-pull request #3 is on the live server. The work below from 2027-01-02 is not.
+**Snapshot:** 2027-01-02, `main` at `4311398` (pull request #4 merged). The live
+portal now serves pull request #4 (two-step sign-in is in it). Pull request #5 is not merged yet.
 
 Read this file before doing anything. Update it, and `README.md`, after every change.
 
 ## Current state
 
-- **The website is back up** (2027-01-02): the owner restarted the HTTPS web server (nginx on the
-  server itself), and the site and its health check answer. Why it had stopped is not known yet.
+- **The live site is back up** (2027-01-02). `/readyz` reports the database and Redis ok. Both had
+  been off for 4 days (exit 255, as after a server restart) because they had no restart setting.
+  Setting added; not deployed yet. `/bff/health` does not check the backend: use `/readyz`.
 - Backend tests: 358 pass. Lint passes. Portal: type check, 32 tests and build pass.
 - New migrations: `accounts/0003_two_step_and_support`, `campaigns/0007_topup`. Deploying runs them.
 - None of the fixes has been tried on a real call.
+- A team user guide (Word) and a requirements report (PDF) were given to the owner on 2027-01-02.
+  They are kept outside this repository because the guide holds logins.
+- Live test data was wiped by the owner on 2027-01-02. The 7 logins and 2 caller IDs were kept; the
+  do-not-call list was already empty.
+- `/people` has no menu link; it opens only by its address.
 
 ## Company checklist (2027-01-02)
 
 | # | Item | State |
 |---|---|---|
-| 1 | Website down | Fixed 2027-01-02 by restarting nginx. Cause still to find |
+| 1 | Website down | Fixed 2027-01-02. Deploy the restart setting and enable nginx at start-up so it stays fixed |
 | 2 | Two-step sign-in | Built, tried in a browser. On for everyone once deployed |
-| 3 | Email | Built. Needs the mailbox settings in `.env` |
+| 3 | Email | Not needed (IVR works without it). Built, switched off |
 | 4 | Support chat | Built, tried in a browser |
-| 5 | Help and contact page | Built. Needs `SUPPORT_EMAIL`, `SUPPORT_PHONE` |
-| 6 | Payment gateway | Built for Stripe and Paystack, tested against fakes only. Needs an account |
-| 7 | Telegram | Built. Needs a bot token and chat ID |
+| 5 | Help and contact page | Done: Help page and support chat. No support phone or email set |
+| 6 | Payment gateway | Not needed for this project (owner, 2027-01-02). Built, stays switched off |
+| 7 | Telegram | Not needed (IVR works without it). Built, switched off |
 | 8 | Security | Longer codes, per-visitor limits, page policy built. Secret key: owner to change |
 | 9 | Backups | Recordings and sounds added; tried with a stand-in for Docker, not on the server |
 | 10 | Speed | Tested with 100,000 calls locally: main screens under 0.4 s. Three causes fixed |
@@ -86,13 +92,13 @@ Toll-free routing, the Telnyx call path, live transfer, machine message.
 
 ## Next steps
 
-1. Owner: change `DJANGO_SECRET_KEY` **before** deploying two-step
-   sign-in, install `rsync`, deploy, then fill in email, Telegram, support and payment settings
-   and run `send_test_message`.
-2. Team testing (test calls are left alone for now). Team testing is not for real customers. The owner runs all server commands;
+1. Owner: run `systemctl enable nginx` on the server, so it starts again after a reboot.
+2. Owner: run the server check: backup, monitor, restart settings. Then change the old secrets (S1)
+   and issue new access codes (S5).
+3. Team testing (test calls are left alone for now). Team testing is not for real customers. The owner runs all server commands;
    planned: clear test data, then replace all users with simple team accounts.
-3. S1: rotate the old secrets and make the repository private. First check how the server
+4. S1: rotate the old secrets and make the repository private. First check how the server
    downloads the code; if it does so without signing in, a private repository stops updates.
-4. Owner decisions: L5 (consent), L6 (country limits), F9 (wallet billing).
-5. Check campaign speeds (see above).
-6. F11 to F13: build or remove.
+5. Owner decisions: L5 (consent), L6 (country limits), F9 (wallet billing).
+6. Check campaign speeds (see above).
+7. F11 to F13: build or remove.
