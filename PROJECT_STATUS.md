@@ -26,7 +26,7 @@ Read this file before doing anything. Update it, and `README.md`, after every ch
 | 3 | Email | Built. Needs the mailbox settings in `.env` |
 | 4 | Support chat | Built, tried in a browser |
 | 5 | Help and contact page | Built. Needs `SUPPORT_EMAIL`, `SUPPORT_PHONE` |
-| 6 | Payment gateway | Built for Stripe and Paystack, tested against fakes only. Needs an account |
+| 6 | Payment gateway | Not needed for this project (owner, 2027-01-02). Built, stays switched off |
 | 7 | Telegram | Built. Needs a bot token and chat ID |
 | 8 | Security | Longer codes, per-visitor limits, page policy built. Secret key: owner to change |
 | 9 | Backups | Recordings and sounds added; tried with a stand-in for Docker, not on the server |
@@ -92,7 +92,7 @@ Toll-free routing, the Telnyx call path, live transfer, machine message.
 
 1. Owner: run `systemctl enable nginx` on the server, so it starts again after a reboot.
 2. Owner: confirm the deploy command finished (it also changed `DJANGO_SECRET_KEY` and installed
-   `rsync`), then fill in email, Telegram, support and payment settings
+   `rsync`), then fill in email, Telegram and support settings
    and run `send_test_message`.
 3. Team testing (test calls are left alone for now). Team testing is not for real customers. The owner runs all server commands;
    planned: clear test data, then replace all users with simple team accounts.
