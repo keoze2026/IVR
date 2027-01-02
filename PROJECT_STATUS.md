@@ -1,14 +1,16 @@
 # Project Status
 
-**Snapshot:** 2027-01-02, branch `feat/company-checklist`. The owner reports that the code up to
-pull request #3 is on the live server. The work below from 2027-01-02 is not.
+**Snapshot:** 2027-01-02, `main` at `4311398` (pull request #4 merged). The owner reports that the
+code up to pull request #3 is on the live server. Pull request #4 is not deployed yet.
 
 Read this file before doing anything. Update it, and `README.md`, after every change.
 
 ## Current state
 
-- **The website is back up** (2027-01-02): the owner restarted the HTTPS web server (nginx on the
-  server itself), and the site and its health check answer. Why it had stopped is not known yet.
+- **The live site opens but nobody can sign in** (2027-01-02). The owner restarted nginx on the
+  server, so pages load again, but `/healthz` and the API return 502. IVR's `postgres` and `redis`
+  containers were missing from the server's list of running containers. Cause not known yet.
+  `/bff/health` does not check the backend: use `/readyz` instead.
 - Backend tests: 358 pass. Lint passes. Portal: type check, 32 tests and build pass.
 - New migrations: `accounts/0003_two_step_and_support`, `campaigns/0007_topup`. Deploying runs them.
 - None of the fixes has been tried on a real call.
@@ -17,7 +19,7 @@ Read this file before doing anything. Update it, and `README.md`, after every ch
 
 | # | Item | State |
 |---|---|---|
-| 1 | Website down | Fixed 2027-01-02 by restarting nginx. Cause still to find |
+| 1 | Website down | Pages load again. IVR's database and Redis still to be started |
 | 2 | Two-step sign-in | Built, tried in a browser. On for everyone once deployed |
 | 3 | Email | Built. Needs the mailbox settings in `.env` |
 | 4 | Support chat | Built, tried in a browser |
@@ -86,13 +88,15 @@ Toll-free routing, the Telnyx call path, live transfer, machine message.
 
 ## Next steps
 
-1. Owner: change `DJANGO_SECRET_KEY` **before** deploying two-step
+1. Owner: find out why IVR's `postgres` and `redis` stopped, and start them with their existing
+   data. Do not deploy before that.
+2. Owner: change `DJANGO_SECRET_KEY` **before** deploying two-step
    sign-in, install `rsync`, deploy, then fill in email, Telegram, support and payment settings
    and run `send_test_message`.
-2. Team testing (test calls are left alone for now). Team testing is not for real customers. The owner runs all server commands;
+3. Team testing (test calls are left alone for now). Team testing is not for real customers. The owner runs all server commands;
    planned: clear test data, then replace all users with simple team accounts.
-3. S1: rotate the old secrets and make the repository private. First check how the server
+4. S1: rotate the old secrets and make the repository private. First check how the server
    downloads the code; if it does so without signing in, a private repository stops updates.
-4. Owner decisions: L5 (consent), L6 (country limits), F9 (wallet billing).
-5. Check campaign speeds (see above).
-6. F11 to F13: build or remove.
+5. Owner decisions: L5 (consent), L6 (country limits), F9 (wallet billing).
+6. Check campaign speeds (see above).
+7. F11 to F13: build or remove.
