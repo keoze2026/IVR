@@ -7,8 +7,8 @@ Read this file before doing anything. Update it, and `README.md`, after every ch
 
 ## Current state
 
-- **The website is down.** IVR itself is running; the HTTPS web server in front of it does not
-  answer. Cause not known yet.
+- **The website is back up** (2027-01-02): the owner restarted the HTTPS web server (nginx on the
+  server itself), and the site and its health check answer. Why it had stopped is not known yet.
 - Backend tests: 358 pass. Lint passes. Portal: type check, 32 tests and build pass.
 - New migrations: `accounts/0003_two_step_and_support`, `campaigns/0007_topup`. Deploying runs them.
 - None of the fixes has been tried on a real call.
@@ -17,7 +17,7 @@ Read this file before doing anything. Update it, and `README.md`, after every ch
 
 | # | Item | State |
 |---|---|---|
-| 1 | Website down | Owner to restart the HTTPS web server on the server |
+| 1 | Website down | Fixed 2027-01-02 by restarting nginx. Cause still to find |
 | 2 | Two-step sign-in | Built, tried in a browser. On for everyone once deployed |
 | 3 | Email | Built. Needs the mailbox settings in `.env` |
 | 4 | Support chat | Built, tried in a browser |
@@ -52,7 +52,7 @@ values already halved have to be set back by hand.
 
 - S1. Secrets committed in the past are still in git history. Rotate them. Do not change
   `PHONE_HASH_PEPPER` on a live database without a migration plan: it breaks do-not-call matching.
-- S4. Once HTTPS is back, allow the app to be reached only through it (`WEB_PORT` in `.env`).
+- S4. HTTPS is back: allow the app to be reached only through it (`WEB_PORT` in `.env`).
 - S5. Issue new access codes to everyone before real use.
 - S6. Start the company's repository from a clean copy, without this one's history.
 
@@ -86,7 +86,7 @@ Toll-free routing, the Telnyx call path, live transfer, machine message.
 
 ## Next steps
 
-1. Owner: bring HTTPS back (item 1), change `DJANGO_SECRET_KEY` **before** deploying two-step
+1. Owner: change `DJANGO_SECRET_KEY` **before** deploying two-step
    sign-in, install `rsync`, deploy, then fill in email, Telegram, support and payment settings
    and run `send_test_message`.
 2. Team testing (test calls are left alone for now). Team testing is not for real customers. The owner runs all server commands;
