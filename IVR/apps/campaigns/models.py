@@ -395,6 +395,29 @@ class WalletEntry(TenantModel):
         indexes = [models.Index(fields=["organization", "-created_at"])]
 
 
+class TopUp(TenantModel):
+    """
+    One attempt to add credit by paying online. See payments.py.
+
+    Created when the checkout page opens and marked paid only by the payment
+    company's signed message, so an unpaid row is a page somebody closed.
+    """
+
+    wallet = models.ForeignKey(Wallet, on_delete=models.CASCADE, related_name="topups")
+    amount = models.DecimalField(max_digits=10, decimal_places=2)
+    currency = models.CharField(max_length=3)
+    provider = models.CharField(max_length=16)
+    provider_ref = models.CharField(max_length=255, blank=True)
+    created_by = models.ForeignKey(
+        "accounts.User", null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="+",
+    )
+    paid_at = models.DateTimeField(null=True, blank=True)
+
+    def __str__(self):
+        return f"{self.currency} {self.amount} ({'paid' if self.paid_at else 'unpaid'})"
+
+
 class Tariff(TenantModel):
     """
     Per-minute price for calls to a destination prefix.

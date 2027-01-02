@@ -38,6 +38,7 @@ app.conf.task_routes = {
     "telephony.persist_call_event": {"queue": "events"},
     "telephony.*": {"queue": "events"},
     "telemetry.*": {"queue": "telemetry"},
+    "notify.*": {"queue": "telemetry"},
     "contacts.*": {"queue": "maintenance"},
     "compliance.*": {"queue": "maintenance"},
     "ivr.*": {"queue": "maintenance"},

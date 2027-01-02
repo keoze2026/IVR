@@ -1,7 +1,7 @@
 /**
  * Administrator sign-in.
  *
- * A username and a password. Nothing to paste, nothing to be issued first —
+ * A username and a password, then the authenticator code. Nothing to paste, nothing to be issued first —
  * this is the one door into the system that does not require somebody to have
  * already let you in.
  */
@@ -11,6 +11,8 @@ import { useState } from "react";
 import { SettingsIcon } from "@/components/icons";
 import { InstallLink } from "@/components/shell/InstallLink";
 import { Button, Field, Input } from "@/components/ui";
+import { TwoStepForm } from "@/features/auth/TwoStepForm";
+import { firstStep, type SecondStep } from "@/lib/signIn";
 
 export function AdminLoginPage() {
   const [username, setUsername] = useState("");
@@ -18,29 +20,22 @@ export function AdminLoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  const [step, setStep] = useState<SecondStep | null>(null);
+
+  // Full reload rather than a client navigation: the session identity is
+  // fetched once at boot, and this is the moment it changes.
+  const enter = () => window.location.assign("/admin");
+
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     setBusy(true);
     setError(null);
     try {
-      const response = await fetch("/bff/admin/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "same-origin",
-        body: JSON.stringify({ username, password }),
-      });
-      if (!response.ok) {
-        const payload = await response.json().catch(() => null);
-        setError(
-          payload?.error?.message ?? "That username and password were not accepted.",
-        );
-        return;
-      }
-      // Full reload rather than a client navigation: the session identity is
-      // fetched once at boot, and this is the moment it changes.
-      window.location.href = "/admin";
-    } catch {
-      setError("Could not reach the server. Check your connection and try again.");
+      const next = await firstStep("admin", username, password);
+      if (next) setStep(next);
+      else enter();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Sign in failed.");
     } finally {
       setBusy(false);
     }
@@ -55,10 +50,20 @@ export function AdminLoginPage() {
         <span className="display text-xl text-chalk">Outbound</span>
       </div>
       <section className="flex w-full justify-center">
-        <form
-          onSubmit={submit}
-          className="w-full max-w-md rounded-[var(--radius-shell)] border border-edge/70 bg-panel p-8 shadow-[var(--shadow-card)] sm:p-10"
-        >
+        <div className="w-full max-w-md rounded-[var(--radius-shell)] border border-edge/70 bg-panel p-8 shadow-[var(--shadow-card)] sm:p-10">
+        {step ? (
+          <TwoStepForm
+            door="admin"
+            step={step}
+            onDone={enter}
+            onRestart={(message) => {
+              setStep(null);
+              setPassword("");
+              setError(message ?? null);
+            }}
+          />
+        ) : (
+        <form onSubmit={submit}>
           <h1 className="display text-3xl text-chalk">System administration</h1>
           <p className="mt-2 text-sm text-ash">
             Sign in with the administrator account for this system. If you manage
@@ -106,6 +111,8 @@ export function AdminLoginPage() {
             <InstallLink />
           </div>
         </form>
+        )}
+        </div>
       </section>
     </main>
   );

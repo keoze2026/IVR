@@ -39,7 +39,7 @@ import {
   PlusIcon,
   SettingsIcon,
 } from "@/components/icons";
-import { Shell, type MenuEntry } from "@/components/shell/Shell";
+import { MenuLink, Shell, type MenuEntry } from "@/components/shell/Shell";
 import { PulseLoader } from "@/components/styled/PulseLoader";
 import {
   BackLink,
@@ -64,9 +64,11 @@ import {
   usePlatformRow,
   usePlatformSchema,
   useResetCode,
+  useResetTwoStep,
   useUpdateRow,
   type ResourceSchema,
 } from "@/lib/queries/platform";
+import { useSupportInbox } from "@/lib/queries/support";
 import { useSession } from "@/lib/session";
 
 import { RecordForm } from "./RecordForm";
@@ -159,6 +161,7 @@ function BarChart({ title, rows }: { title: string; rows: { label: string; total
 /** The same frame as the calling portal, with the records as its menu. */
 export function AdminShell({ children }: { children: React.ReactNode }) {
   const { data } = usePlatformSchema();
+  const inbox = useSupportInbox();
   const { me, signOut } = useSession();
   const resources = data?.resources ?? [];
   const name = me?.session_username ?? "administrator";
@@ -179,8 +182,13 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
       subtitle="System administration"
       wideLabel={<div className="text-sm font-medium text-chalk">Signed in as {name}</div>}
       tabs={tabs}
-      menu={() => (
+      menu={(close) => (
         <nav className="min-h-0 flex-1 space-y-2 overflow-y-auto px-4 py-3 lg:space-y-0.5" aria-label="Administration sections">
+          <MenuLink
+            item={{ to: "/admin/support", label: "Support chat", icon: UsersIcon }}
+            count={inbox.data?.conversations.reduce((sum, c) => sum + c.unread, 0)}
+            onNavigate={close}
+          />
           {groupResources(resources).map(([group, items]) => (
             <AdminNavGroup key={group} group={group} items={items} />
           ))}
@@ -624,6 +632,7 @@ function ResourceEdit({ schema }: { schema: ResourceSchema }) {
   const update = useUpdateRow(resource);
   const remove = useDeleteRow(resource);
   const resetCode = useResetCode(resource);
+  const resetTwoStep = useResetTwoStep(resource);
   const [confirming, setConfirming] = useState(false);
   const [newCode, setNewCode] = useState<string | null>(null);
 
@@ -721,6 +730,22 @@ function ResourceEdit({ schema }: { schema: ResourceSchema }) {
                     </Button>
                   )}
                   {resetCode.error && <ErrorState error={resetCode.error} />}
+                  {Boolean(row.mfa_enabled) && (
+                    <div className="space-y-3 border-t border-edge pt-3">
+                      <p className="text-sm text-ash">
+                        Two-step sign-in is on. If they lost their phone, reset
+                        it; they link a new one at their next sign-in.
+                      </p>
+                      <Button
+                        type="button"
+                        loading={resetTwoStep.isPending}
+                        onClick={() => resetTwoStep.mutate(id)}
+                      >
+                        Reset two-step sign-in
+                      </Button>
+                      {resetTwoStep.error && <ErrorState error={resetTwoStep.error} />}
+                    </div>
+                  )}
                 </div>
               </Panel>
             )}

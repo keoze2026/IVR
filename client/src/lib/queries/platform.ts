@@ -142,6 +142,16 @@ export function useResetCode(resource: string) {
   });
 }
 
+/** Unlink a person's authenticator app, for a lost phone. */
+export function useResetTwoStep(resource: string) {
+  const qc = useQueryClient();
+  return useMutation<{ mfa_enabled: boolean }, ApiError, string>({
+    mutationFn: (id) =>
+      request(`platform/${resource}/${id}/reset-2fa/`, { method: "POST" }),
+    onSuccess: () => invalidate(qc, resource),
+  });
+}
+
 export function useUpdateRow(resource: string) {
   const qc = useQueryClient();
   return useMutation<Row, ApiError, { id: string; body: Record<string, unknown> }>({

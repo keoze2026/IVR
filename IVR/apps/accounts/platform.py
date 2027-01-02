@@ -61,7 +61,7 @@ REGISTRY: dict[str, dict] = {
         "label": "People",
         "group": "Tenancy",
         "columns": ["username", "email", "organization", "role", "is_active",
-                    "is_superuser", "last_seen_at"],
+                    "is_superuser", "mfa_enabled", "last_seen_at"],
         "search": ["username", "email", "first_name", "last_name"],
     },
     "api-keys": {
@@ -353,7 +353,8 @@ def _resource_for_model(model) -> str | None:
 def describe(resource: str) -> dict:
     entry = _entry(resource)
     model = _model(resource)
-    fields = [describe_field(f) for f in model._meta.fields]
+    fields = [describe_field(f) for f in model._meta.fields
+              if f.name not in HIDDEN_FIELDS]
     return {
         "resource": resource,
         "label": entry["label"],
@@ -386,7 +387,7 @@ def platform_schema(request):
 #: Never writable, never returned. The password hash and the key digest are the
 #: two values whose exposure would defeat the credential they protect, and an
 #: administrator has no legitimate reason to read either.
-HIDDEN_FIELDS = {"password", "key_hash"}
+HIDDEN_FIELDS = {"password", "key_hash", "mfa_secret", "mfa_last_step"}
 
 #: Serializers are generated once per model and reused. Rebuilding one on every
 #: request re-runs DRF's field introspection for no benefit.
@@ -498,7 +499,7 @@ class PlatformViewSet(viewsets.ModelViewSet):
         """
         Creating a person issues their sign-in code, once, in the response.
 
-        A person signs in with their name and a five-character code. The code
+        A person signs in with their name and a short code. The code
         is stored only as a hash, so it can be shown exactly once — here, at
         the moment it is generated. The administrator reads it from this
         response and hands it over; afterwards it can only be reset, never read
@@ -536,6 +537,17 @@ class PlatformViewSet(viewsets.ModelViewSet):
         user.save(update_fields=["password", "is_active"])
         self._record("update", user)
         return Response({"username": user.username, "access_code": code})
+
+    def reset_2fa(self, request, *args, **kwargs):
+        """Forget a person's authenticator app, for a lost or changed phone."""
+        if self.resource != "users":
+            raise PermissionDenied("Only people have two-step sign-in.")
+        from apps.accounts import mfa
+
+        user = self.get_object()
+        mfa.reset(user)
+        self._record("reset_2fa", user)
+        return Response({"username": user.username, "mfa_enabled": False})
 
     def _refuse_if_readonly(self):
         if _entry(self.resource).get("readonly"):

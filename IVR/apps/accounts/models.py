@@ -107,7 +107,10 @@ class User(AbstractUser):
     )
     role = models.CharField(max_length=16, choices=Role.choices, default=Role.OPERATOR)
     phone = models.CharField(max_length=16, blank=True)
-    mfa_enabled = models.BooleanField(default=False)
+    # Two-step sign-in; see apps/accounts/mfa.py. Set by signing in, not by hand.
+    mfa_enabled = models.BooleanField(default=False, editable=False)
+    mfa_secret = models.CharField(max_length=255, blank=True, editable=False)
+    mfa_last_step = models.BigIntegerField(default=0, editable=False)
     last_seen_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
@@ -117,6 +120,32 @@ class User(AbstractUser):
         if self.is_superuser:
             return True
         return capability in ROLE_CAPABILITIES.get(self.role, set())
+
+
+class SupportMessage(TimestampedModel):
+    """
+    One line of the support chat.
+
+    A conversation is everything with the same `user`: the person who asked.
+    Messages are private to them and the platform administrators, not shared
+    with the rest of their organisation.
+    """
+
+    user = models.ForeignKey(
+        User, on_delete=models.CASCADE, related_name="support_messages"
+    )
+    from_staff = models.BooleanField(default=False)
+    author = models.ForeignKey(
+        User, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    body = models.TextField(max_length=4000)
+    read_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["user", "created_at"])]
+
+    def __str__(self):
+        return f"{self.user}: {self.body[:40]}"
 
 
 class APIKey(TimestampedModel):

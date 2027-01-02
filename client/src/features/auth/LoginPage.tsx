@@ -15,27 +15,31 @@ import { ClockIcon, PhoneOutIcon, ShieldIcon, SoundIcon } from "@/components/ico
 import { InstallLink } from "@/components/shell/InstallLink";
 import { Button, Field, Input } from "@/components/ui";
 import { ApiError } from "@/lib/errors";
-import { useSession } from "@/lib/session";
+import { firstStep, type SecondStep } from "@/lib/signIn";
+
+import { TwoStepForm } from "./TwoStepForm";
 
 export function LoginPage() {
   const [username, setUsername] = useState("");
   const [code, setCode] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const { signInWithCode } = useSession();
+  const [step, setStep] = useState<SecondStep | null>(null);
+
+  // Full reload rather than a client navigation. The session is resolved once
+  // at boot; a client redirect here can render the guarded route before the
+  // refreshed session propagates, and the guard then bounces straight back to
+  // this login form. The admin sign-in does the same.
+  const enter = () => window.location.assign("/campaigns");
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
     setError(null);
     setBusy(true);
     try {
-      await signInWithCode(username.trim(), code.trim().toUpperCase());
-      // Full reload rather than a client navigation. The session is resolved
-      // once at boot; a client redirect here can render the guarded route
-      // before the refreshed session propagates, and the guard then bounces
-      // straight back to this login form. Reloading re-resolves it cleanly —
-      // the same approach the admin sign-in uses.
-      window.location.assign("/campaigns");
+      const next = await firstStep("staff", username.trim(), code.trim().toUpperCase());
+      if (next) setStep(next);
+      else enter();
     } catch (cause) {
       // One message for every rejection, except being locked out — that one a
       // person can act on, and withholding it just has them retrying into a
@@ -116,18 +120,26 @@ export function LoginPage() {
       </section>
 
       <section className="flex items-center justify-center p-5 lg:rounded-[var(--radius-shell)]">
-        <form
-          onSubmit={onSubmit}
-          className="w-full max-w-md rounded-[var(--radius-shell)] border border-edge/70 bg-panel p-8 shadow-[var(--shadow-card)] sm:p-10"
-          noValidate
-        >
+        <div className="w-full max-w-md rounded-[var(--radius-shell)] border border-edge/70 bg-panel p-8 shadow-[var(--shadow-card)] sm:p-10">
+        {step ? (
+          <TwoStepForm
+            door="staff"
+            step={step}
+            onDone={enter}
+            onRestart={(message) => {
+              setStep(null);
+              setCode("");
+              setError(message ?? null);
+            }}
+          />
+        ) : (
+        <form onSubmit={onSubmit} noValidate>
           <span className="btn-solid mb-6 flex size-14 items-center justify-center rounded-xl lg:hidden">
             <SoundIcon className="size-7" />
           </span>
           <h2 className="display text-3xl text-chalk">Sign in</h2>
           <p className="mt-1 text-sm text-ash">
-            Use the name and the five-character code your administrator gave
-            you.
+            Use the name and the access code your administrator gave you.
           </p>
 
           <div className="mt-8 space-y-5">
@@ -147,13 +159,12 @@ export function LoginPage() {
             <Field label="Access code" htmlFor="code" error={error ?? undefined}>
               <Input
                 id="code"
-                autoComplete="one-time-code"
+                autoComplete="current-password"
                 spellCheck={false}
-                maxLength={5}
-                placeholder="5 characters"
+                maxLength={32}
                 // Upper-cased as they type: codes are issued in upper case and
                 // nobody should be refused for holding shift.
-                className="font-mono text-lg uppercase tracking-[0.4em] placeholder:font-sans placeholder:text-sm placeholder:normal-case placeholder:tracking-normal"
+                className="font-mono text-lg uppercase tracking-[0.3em]"
                 value={code}
                 invalid={Boolean(error)}
                 onChange={(e) => setCode(e.target.value.toUpperCase())}
@@ -174,10 +185,16 @@ export function LoginPage() {
               <a href="/admin/login" className="hover:text-signal">
                 System administrator sign-in
               </a>
+              {" · "}
+              <a href="/contact" className="hover:text-signal">
+                Need help?
+              </a>
             </p>
             <InstallLink />
           </div>
         </form>
+        )}
+        </div>
       </section>
     </main>
   );

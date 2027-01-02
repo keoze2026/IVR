@@ -11,6 +11,7 @@
 
 import { Hono } from "hono";
 
+import { forwardedFor } from "./address.js";
 import { authorizationHeader } from "./auth/provider.js";
 import { readSession } from "./auth/session.js";
 import { apiUrl } from "./upstream.js";
@@ -23,8 +24,7 @@ import { apiUrl } from "./upstream.js";
  * X-Forwarded-For, and a browser is free to set that header on a fetch — it is
  * not on the Fetch spec's forbidden list. Passing the client's value through
  * would let anyone holding a stolen key defeat its network restriction by
- * naming an allowed address. The value this proxy sends is derived below from
- * the socket peer, never from the request.
+ * naming an allowed address. The value sent instead comes from address.ts.
  */
 const STRIP_REQUEST = new Set([
   "host",
@@ -46,18 +46,6 @@ const STRIP_RESPONSE = new Set([
   "connection",
   "set-cookie",
 ]);
-
-/**
- * The peer address, via the node-server adapter's raw request.
- *
- * Typed loosely because the adapter's env shape is not part of Hono's public
- * contract; an absent address is fine, it just means no XFF is forwarded.
- */
-function remoteAddress(env: unknown): string {
-  const incoming = (env as { incoming?: { socket?: { remoteAddress?: string } } })
-    ?.incoming;
-  return incoming?.socket?.remoteAddress ?? "";
-}
 
 export const proxyRoutes = new Hono();
 
@@ -86,18 +74,7 @@ proxyRoutes.all("/*", async (c) => {
   }
   headers.set("Authorization", authorizationHeader(session));
 
-  // X-Forwarded-For matters: APIKey.allowed_cidrs is checked against the first
-  // hop, so dropping it entirely would let a CIDR-restricted key work from
-  // anywhere. Taking it from the request would do the same, since the client
-  // chooses that value — hence the socket peer.
-  //
-  // Set TRUST_PROXY_XFF=1 only when this process genuinely sits behind a proxy
-  // that overwrites the header. Then the inbound chain is preserved and this
-  // hop is appended, which is what Django's "first entry" check expects.
-  const trustInbound = process.env.TRUST_PROXY_XFF === "1";
-  const inbound = trustInbound ? c.req.header("x-forwarded-for") : undefined;
-  const peer = remoteAddress(c.env);
-  const chain = [inbound, peer].filter(Boolean).join(", ");
+  const chain = forwardedFor(c);
   if (chain) headers.set("X-Forwarded-For", chain);
 
   const method = c.req.method;

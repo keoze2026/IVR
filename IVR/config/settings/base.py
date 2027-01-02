@@ -141,6 +141,49 @@ TEMPLATES = [
     },
 ]
 
+# --------------------------------------------------------------------------
+# Signing in
+# --------------------------------------------------------------------------
+# Everyone needs a six-digit code from an authenticator app; whoever has not set
+# one up does so at their next sign-in. Off, only those who already have one are
+# asked for it.
+MFA_REQUIRED = env_bool("MFA_REQUIRED", True)
+MFA_ISSUER = env("MFA_ISSUER", "Outbound IVR")
+
+
+# --------------------------------------------------------------------------
+# Messages and customer service. Each is off while its settings are empty.
+# `manage.py send_test_message` checks them.
+# --------------------------------------------------------------------------
+EMAIL_HOST = env("EMAIL_HOST", "")
+EMAIL_PORT = env_int("EMAIL_PORT", 587)
+EMAIL_HOST_USER = env("EMAIL_HOST_USER", "")
+EMAIL_HOST_PASSWORD = env("EMAIL_HOST_PASSWORD", "")
+# Port 465 is encrypted from the start; 587 switches to encryption.
+EMAIL_USE_SSL = EMAIL_PORT == 465
+EMAIL_USE_TLS = env_bool("EMAIL_USE_TLS", not EMAIL_USE_SSL) and not EMAIL_USE_SSL
+EMAIL_TIMEOUT = 15
+DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", "") or EMAIL_HOST_USER
+
+# The same names as in /etc/ivr-monitor.env, which watches the server.
+ALERT_TELEGRAM_BOT_TOKEN = env("ALERT_TELEGRAM_BOT_TOKEN", "")
+ALERT_TELEGRAM_CHAT_ID = env("ALERT_TELEGRAM_CHAT_ID", "")
+
+# Shown on the public contact page; support messages are also sent to the email.
+SUPPORT_EMAIL = env("SUPPORT_EMAIL", "")
+SUPPORT_PHONE = env("SUPPORT_PHONE", "")
+SUPPORT_HOURS = env("SUPPORT_HOURS", "")
+
+
+# --------------------------------------------------------------------------
+# Online payment for wallet top-ups: "stripe", "paystack" or empty for none.
+# --------------------------------------------------------------------------
+PAYMENT_PROVIDER = env("PAYMENT_PROVIDER", "").strip().lower()
+STRIPE_SECRET_KEY = env("STRIPE_SECRET_KEY", "")
+STRIPE_WEBHOOK_SECRET = env("STRIPE_WEBHOOK_SECRET", "")
+PAYSTACK_SECRET_KEY = env("PAYSTACK_SECRET_KEY", "")
+
+
 LANGUAGE_CODE = "en-us"
 TIME_ZONE = "UTC"
 USE_I18N = True
@@ -261,8 +304,11 @@ REST_FRAMEWORK = {
         "apps.common.throttling.BurstRateThrottle",
     ],
     "DEFAULT_THROTTLE_RATES": {
-        "org": "600/min",
-        "burst": "60/sec",
+        # Shared by everyone in an organisation. An open screen refreshes itself
+        # every few seconds, 30 to 60 requests a minute each, so 600 was used up
+        # by about a dozen people doing nothing.
+        "org": env("API_RATE_ORG", "3000/min"),
+        "burst": env("API_RATE_BURST", "100/sec"),
         "upload": "20/hour",
         "campaign_control": "60/min",
     },
@@ -277,6 +323,8 @@ SPECTACULAR_SETTINGS = {
     "TITLE": "Outbound IVR Platform API",
     "VERSION": "1.0.0",
     "SERVE_INCLUDE_SCHEMA": False,
+    # The full list of endpoints is not for strangers.
+    "SERVE_PERMISSIONS": ["rest_framework.permissions.IsAuthenticated"],
     "SCHEMA_PATH_PREFIX": "/api/v1",
 }
 

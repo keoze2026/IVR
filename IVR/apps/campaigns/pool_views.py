@@ -9,12 +9,20 @@ viewset base rather than the platform-admin surface.
 
 from __future__ import annotations
 
-from rest_framework import serializers, viewsets
+from decimal import Decimal
+
+from rest_framework import serializers, status, viewsets
+from rest_framework.decorators import action
+from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
+from rest_framework.response import Response
+from rest_framework.views import APIView
 
 from apps.accounts.permissions import HasCapability, IsOrganizationMember
+from apps.campaigns import payments
 from apps.campaigns.models import CLIPool, Tariff, Wallet, WalletEntry
 from apps.common.mixins import AuditedActionMixin, TenantViewSetMixin
 from apps.common.pagination import SmallPageNumberPagination
+from apps.common.utils import acting_user
 from apps.ivr.models import AudioPool
 
 
@@ -106,10 +114,12 @@ class WalletEntrySerializer(serializers.ModelSerializer):
 
 class WalletSerializer(serializers.ModelSerializer):
     recent = serializers.SerializerMethodField()
+    topup_enabled = serializers.SerializerMethodField()
 
     class Meta:
         model = Wallet
-        fields = ["id", "balance", "currency", "low_balance_threshold", "recent"]
+        fields = ["id", "balance", "currency", "low_balance_threshold", "recent",
+                  "topup_enabled"]
         read_only_fields = fields
 
     def get_recent(self, obj):
@@ -117,8 +127,19 @@ class WalletSerializer(serializers.ModelSerializer):
             obj.entries.order_by("-created_at")[:20], many=True
         ).data
 
+    def get_topup_enabled(self, _obj) -> bool:
+        return payments.ready()
 
-class WalletViewSet(TenantViewSetMixin, viewsets.ReadOnlyModelViewSet):
+
+class TopUpSerializer(serializers.Serializer):
+    amount = serializers.DecimalField(
+        max_digits=10, decimal_places=2, min_value=Decimal("5"),
+        max_value=Decimal("5000"),
+    )
+
+
+class WalletViewSet(TenantViewSetMixin, AuditedActionMixin,
+                    viewsets.ReadOnlyModelViewSet):
     """
     /api/v1/wallet/ — the organisation's calling credit.
 
@@ -129,13 +150,53 @@ class WalletViewSet(TenantViewSetMixin, viewsets.ReadOnlyModelViewSet):
 
     queryset = Wallet.objects.all()
     serializer_class = WalletSerializer
-    permission_classes = [IsOrganizationMember]
+    permission_classes = [IsOrganizationMember, HasCapability]
+    required_capabilities = {"topup": "org.manage"}
     pagination_class = SmallPageNumberPagination
 
     def list(self, request, *args, **kwargs):
         # One wallet per org; create it lazily so a fresh tenant is not a 404.
         Wallet.objects.get_or_create(organization=request.organization)
         return super().list(request, *args, **kwargs)
+
+    @action(detail=False, methods=["post"])
+    def topup(self, request):
+        """Open the payment company's page. The wallet changes once it is paid."""
+        if not payments.ready():
+            raise ValidationError("Online payment is not set up yet.")
+        # A plain serializer: get_serializer() here is the wallet's own.
+        asked = TopUpSerializer(data=request.data)
+        asked.is_valid(raise_exception=True)
+        amount = asked.validated_data["amount"]
+        try:
+            url = payments.start(request.organization, amount, acting_user(request))
+        except payments.PaymentError as exc:
+            raise ValidationError(str(exc)) from None
+        self.audit("wallet.topup_started", request.organization, amount=str(amount))
+        return Response({"url": url}, status=status.HTTP_201_CREATED)
+
+
+class PaymentWebhookView(APIView):
+    """
+    `POST /api/v1/payments/webhook/{provider}/` — the payment company's news.
+
+    Not under /webhooks/, which only the phone carriers' addresses may reach.
+    The signature is the only thing that proves who is calling.
+    """
+
+    authentication_classes: list = []
+    permission_classes: list = []
+    throttle_classes: list = []
+
+    def post(self, request, provider):
+        if not payments.configured(provider):
+            raise NotFound()
+        event = payments.read_event(provider, request.headers, request.body)
+        if event is None:
+            raise PermissionDenied("Signature not accepted.")
+        if event:
+            payments.credit(provider, event["topup"], event["cents"], event["currency"])
+        return Response({"received": True})
 
 
 class TariffSerializer(serializers.ModelSerializer):

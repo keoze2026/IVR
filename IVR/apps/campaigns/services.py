@@ -14,6 +14,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.campaigns.models import Campaign, CampaignContact, CampaignStats
+from apps.common import notify
 from apps.common.enums import CampaignStatus, ConsentScope, QueueState
 from apps.common.exceptions import CampaignStateError, ComplianceError
 
@@ -278,6 +279,7 @@ def start(campaign, *, user=None, force: bool = False) -> Campaign:
 
     warm_flow_cache.delay(str(campaign.flow_version_id))
 
+    notify.job(campaign.pk, "resumed" if campaign.started_at else "started")
     campaign.refresh_from_db()
     logger.info("campaign started", extra={"campaign": str(campaign.pk)})
     return campaign
@@ -299,6 +301,7 @@ def pause(campaign, *, reason: str = "", user=None) -> Campaign:
         status=CampaignStatus.PAUSED, pause_reason=reason[:160]
     )
     campaign.refresh_from_db()
+    notify.job(campaign.pk, "paused", reason)
     logger.info("campaign paused", extra={"campaign": str(campaign.pk),
                                           "reason": reason})
     return campaign
@@ -340,6 +343,7 @@ def stop(campaign, *, hangup_live: bool = False, user=None,
 
     flush_campaign_counters.delay(str(campaign.pk))
     campaign.refresh_from_db()
+    notify.job(campaign.pk, "stopped", reason)
     logger.info("campaign stopped", extra={"campaign": str(campaign.pk),
                                            "hangup_live": hangup_live})
     return campaign

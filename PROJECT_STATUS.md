@@ -1,17 +1,37 @@
 # Project Status
 
-**Snapshot:** 2026-12-28, branch `main`. Pull requests #1 and #2 are merged. The owner reports
-that the code is now on the live server.
+**Snapshot:** 2027-01-02, branch `feat/company-checklist`. The owner reports that the code up to
+pull request #3 is on the live server. The work below from 2027-01-02 is not.
 
 Read this file before doing anything. Update it, and `README.md`, after every change.
 
 ## Current state
 
-- Backend tests: 322 pass, 38 of them new in `IVR/tests/test_audit_fixes.py`. Lint passes.
-- Portal: not changed; type check, 24 tests and build passed on `c383296`.
-- New migration: `contacts/0003_contact_unique_unless_erased`. Deploying runs it.
-- New setting: `WALLET_BILLING_ENABLED`, off by default.
+- **The website is back up** (2027-01-02): the owner restarted the HTTPS web server (nginx on the
+  server itself), and the site and its health check answer. Why it had stopped is not known yet.
+- Backend tests: 358 pass. Lint passes. Portal: type check, 32 tests and build pass.
+- New migrations: `accounts/0003_two_step_and_support`, `campaigns/0007_topup`. Deploying runs them.
 - None of the fixes has been tried on a real call.
+
+## Company checklist (2027-01-02)
+
+| # | Item | State |
+|---|---|---|
+| 1 | Website down | Fixed 2027-01-02 by restarting nginx. Cause still to find |
+| 2 | Two-step sign-in | Built, tried in a browser. On for everyone once deployed |
+| 3 | Email | Built. Needs the mailbox settings in `.env` |
+| 4 | Support chat | Built, tried in a browser |
+| 5 | Help and contact page | Built. Needs `SUPPORT_EMAIL`, `SUPPORT_PHONE` |
+| 6 | Payment gateway | Built for Stripe and Paystack, tested against fakes only. Needs an account |
+| 7 | Telegram | Built. Needs a bot token and chat ID |
+| 8 | Security | Longer codes, per-visitor limits, page policy built. Secret key: owner to change |
+| 9 | Backups | Recordings and sounds added; tried with a stand-in for Docker, not on the server |
+| 10 | Speed | Tested with 100,000 calls locally: main screens under 0.4 s. Three causes fixed |
+| 11 | Own server and company GitHub | Steps in `IVR/deploy/OPERATIONS.md`. Needs the server and the account |
+| 12 | Real test calls | Left alone on the owner's instruction |
+
+Also resolved: S3 (attempt limits are now per visitor, if the HTTPS web server passes
+`X-Forwarded-For`), O4 (access keys no longer open the portal), O6 (backups).
 
 ## Fixed on 2026-12-23 (merged in pull request #1)
 
@@ -32,7 +52,9 @@ values already halved have to be set back by hand.
 
 - S1. Secrets committed in the past are still in git history. Rotate them. Do not change
   `PHONE_HASH_PEPPER` on a live database without a migration plan: it breaks do-not-call matching.
-- S3. Sign-in attempt limits are shared by everyone behind the portal. Read.
+- S4. HTTPS is back: allow the app to be reached only through it (`WEB_PORT` in `.env`).
+- S5. Issue new access codes to everyone before real use.
+- S6. Start the company's repository from a clean copy, without this one's history.
 
 ### Compliance
 
@@ -54,9 +76,7 @@ values already halved have to be set back by hand.
 - O1. Two long imports can block the maintenance queue, delaying scheduled stops and recovery. Read.
 - O2. Imports over one hour can be run twice (Redis visibility timeout). Read.
 - O3. Portal sessions are in memory: every restart signs everyone out. Read.
-- O4. Keys limited to certain addresses may be refused at portal sign-in. Read.
 - O5. CSV uploads go straight to object storage, so its address must be reachable by browsers. Read, not checked on the server.
-- O6. Database backups do not include recordings or uploaded audio. Read.
 - O7. `README.md` links to `docs/`, which is git-ignored and missing.
 - O8. `KFRS/` is a separate web project inside this repository.
 
@@ -66,11 +86,13 @@ Toll-free routing, the Telnyx call path, live transfer, machine message.
 
 ## Next steps
 
-1. Make one test call on each carrier and one to a toll-free number, then hand over to the
-   team for testing. Team testing is not for real customers. The owner runs all server commands;
+1. Owner: change `DJANGO_SECRET_KEY` **before** deploying two-step
+   sign-in, install `rsync`, deploy, then fill in email, Telegram, support and payment settings
+   and run `send_test_message`.
+2. Team testing (test calls are left alone for now). Team testing is not for real customers. The owner runs all server commands;
    planned: clear test data, then replace all users with simple team accounts.
-2. S1: rotate the old secrets and make the repository private. First check how the server
+3. S1: rotate the old secrets and make the repository private. First check how the server
    downloads the code; if it does so without signing in, a private repository stops updates.
-3. Owner decisions: L5 (consent), L6 (country limits), F9 (wallet billing).
-4. Check campaign speeds (see above).
-5. F11 to F13: build or remove.
+4. Owner decisions: L5 (consent), L6 (country limits), F9 (wallet billing).
+5. Check campaign speeds (see above).
+6. F11 to F13: build or remove.

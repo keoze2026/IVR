@@ -139,11 +139,46 @@ finished call is charged to the wallet by the longest matching tariff, and
 dialling stops at a zero balance. Wallets start at zero, so top up and set
 tariffs before turning it on.
 
+**Signing in.** Two steps for everyone: a name and access code (or the
+administrator's password), then six digits from an authenticator app. The first
+sign-in shows a QR code to link the app. Six wrong tries lock the account for 15
+minutes. Lost phone: "Lost phone" on the People page (`/people`), "Reset two-step
+sign-in" on the person's record in `/admin`, or `python manage.py reset_2fa <name>`
+on the server. New access codes have 8 characters; older 5-character ones work
+until replaced. `MFA_REQUIRED=false` asks only people who already linked an app.
+Access keys (`ivrk_`) are for the API only and no longer open the portal.
+
+**Help and support chat.** "Help" in the menu has a chat with the company, contact
+details and common questions. Administrators answer under `/admin`, Support chat.
+`/contact` shows the contact details without signing in. Set `SUPPORT_EMAIL`,
+`SUPPORT_PHONE` and `SUPPORT_HOURS`.
+
+**Email and Telegram.** Off until set in `IVR/.env` (`EMAIL_HOST` and the rest;
+`ALERT_TELEGRAM_BOT_TOKEN`, `ALERT_TELEGRAM_CHAT_ID`). Telegram gets job started,
+paused, stopped and finished, payments and support messages. Email carries support
+messages and answers, payment receipts, and job results to whoever created the job.
+Check both with `python manage.py send_test_message --to you@example.com`.
+
+**Online top-ups.** Owners pay from the Wallets page on the payment company's own
+page; credit is added only by that company's signed message. Set
+`PAYMENT_PROVIDER` to `stripe` or `paystack` with its keys, and give the company
+the webhook address `PUBLIC_BASE_URL/api/v1/payments/webhook/<provider>/`. Not yet
+tried with a real payment account.
+
+**Attack protection.** nginx limits sign-in and request rates per visitor; pages
+carry a content policy that blocks foreign scripts; the API description
+(`/api/docs/`) needs a sign-in.
+
+**Speed.** Screens download when first opened, text is compressed and built files
+are cached. One organisation may make 3,000 API requests a minute
+(`API_RATE_ORG`), up from 600, which a dozen idle screens could use up.
+
 **Alerts and backups.** On the server, `IVR/deploy/monitor.sh` checks the site,
 webhook, services, disk and backup age every five minutes and sends a message
 when something breaks or recovers; put a Telegram bot or a Slack/Discord webhook
 in `/etc/ivr-monitor.env`. `IVR/deploy/backup-daily.sh` writes a verified
-database backup each night to `/root/ivr-backups` and keeps two weeks. It runs on
+database backup each night to `/root/ivr-backups`, copies recordings, uploads and
+prompts to `files/` beside it (needs `rsync`), and keeps two weeks. It runs on
 the same server, so also copy backups elsewhere (`BACKUP_REMOTE`) and use an
 outside uptime service.
 
@@ -239,7 +274,8 @@ npm install
 npm run dev             # BFF :8787, Vite :5173
 ```
 
-Open http://localhost:5173 and paste the API key.
+Open http://localhost:5173/admin/login and sign in with an administrator made by
+`python manage.py create_admin --username you`.
 
 ### Adding a phone number
 

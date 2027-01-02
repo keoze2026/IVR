@@ -7,7 +7,7 @@
  */
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { ReactNode } from "react";
+import { Suspense, lazy, type ComponentType, type ReactNode } from "react";
 import {
   BrowserRouter,
   Navigate,
@@ -25,48 +25,90 @@ import { ApiError } from "@/lib/errors";
 import { useAppIdentity } from "@/lib/pwa";
 import { SessionProvider, useSession } from "@/lib/session";
 
-import { AccessKeysPage } from "@/features/admin/AccessKeysPage";
-import { PeoplePage } from "@/features/admin/PeoplePage";
-import { TariffsPage, WalletPage } from "@/features/billing/BillingPages";
-import { CdrPage } from "@/features/calls/CallHistoryPage";
-import { CallsBreakdownPage, DashboardPage } from "@/features/dashboard/DashboardPage";
-import { ActiveJobsPage } from "@/features/jobs/ActiveJobsPage";
-import { JobsPage } from "@/features/jobs/JobsPage";
-import { AudioPoolsPage, CliPoolsPage } from "@/features/telephony/PoolsPage";
-import { AdminLoginPage } from "@/features/platform/AdminLoginPage";
-import {
-  AdminCreatePage,
-  AdminEditPage,
-  AdminListPage,
-  AdminOverviewPage,
-  AdminShell,
-  RequireAdmin,
-} from "@/features/platform/AdminPortal";
-import { CallerIdsPage, SettingsPage } from "@/features/admin/CallerIdsPage";
 import { LoginPage } from "@/features/auth/LoginPage";
-import { CallDetailPage } from "@/features/calls/CallDetailPage";
-import { CallsTable } from "@/features/calls/CallsTable";
-import { CampaignCallsPage } from "@/features/campaigns/CampaignCallsPage";
-import {
-  CampaignDetailLayout,
-  CampaignOverview,
-} from "@/features/campaigns/CampaignDetailPage";
-import { CampaignSettingsPage } from "@/features/campaigns/CampaignSettingsPage";
 import { CampaignsPage } from "@/features/campaigns/CampaignsPage";
-import { LivePage } from "@/features/campaigns/LivePage";
-import { NewCampaignPage } from "@/features/campaigns/NewCampaignPage";
-import {
-  CallingWindowsPage,
-  ConsentPage,
-  DncPage,
-} from "@/features/compliance/CompliancePages";
-import {
-  ContactListDetailPage,
-  ContactListsPage,
-} from "@/features/contacts/ContactListsPage";
-import { FlowBuilderPage } from "@/features/flows/FlowBuilderPage";
-import { FlowVersionsPage, FlowsPage } from "@/features/flows/FlowsPage";
 import type { Campaign } from "@/types/domain";
+
+/**
+ * Screens are downloaded when first opened rather than all at sign-in. Only
+ * the sign-in page and the first screen after it are in the main file.
+ */
+function page<M, K extends keyof M>(load: () => Promise<M>, name: K) {
+  return lazy(async () => ({
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    default: (await load())[name] as M[K] & ComponentType<any>,
+  }));
+}
+
+const AccessKeysPage = page(() => import("@/features/admin/AccessKeysPage"), "AccessKeysPage");
+const PeoplePage = page(() => import("@/features/admin/PeoplePage"), "PeoplePage");
+const billingPages = () => import("@/features/billing/BillingPages");
+const TariffsPage = page(billingPages, "TariffsPage");
+const WalletPage = page(billingPages, "WalletPage");
+const CdrPage = page(() => import("@/features/calls/CallHistoryPage"), "CdrPage");
+const dashboardPage = () => import("@/features/dashboard/DashboardPage");
+const CallsBreakdownPage = page(dashboardPage, "CallsBreakdownPage");
+const DashboardPage = page(dashboardPage, "DashboardPage");
+const ActiveJobsPage = page(() => import("@/features/jobs/ActiveJobsPage"), "ActiveJobsPage");
+const JobsPage = page(() => import("@/features/jobs/JobsPage"), "JobsPage");
+const poolsPage = () => import("@/features/telephony/PoolsPage");
+const AudioPoolsPage = page(poolsPage, "AudioPoolsPage");
+const CliPoolsPage = page(poolsPage, "CliPoolsPage");
+const AdminLoginPage = page(() => import("@/features/platform/AdminLoginPage"), "AdminLoginPage");
+const adminPortal = () => import("@/features/platform/AdminPortal");
+const AdminCreatePage = page(adminPortal, "AdminCreatePage");
+const AdminEditPage = page(adminPortal, "AdminEditPage");
+const AdminListPage = page(adminPortal, "AdminListPage");
+const AdminOverviewPage = page(adminPortal, "AdminOverviewPage");
+const callerIdsPage = () => import("@/features/admin/CallerIdsPage");
+const CallerIdsPage = page(callerIdsPage, "CallerIdsPage");
+const SettingsPage = page(callerIdsPage, "SettingsPage");
+const CallDetailPage = page(() => import("@/features/calls/CallDetailPage"), "CallDetailPage");
+const CallsTable = page(() => import("@/features/calls/CallsTable"), "CallsTable");
+const CampaignCallsPage = page(() => import("@/features/campaigns/CampaignCallsPage"), "CampaignCallsPage");
+const campaignDetailPage = () => import("@/features/campaigns/CampaignDetailPage");
+const CampaignDetailLayout = page(campaignDetailPage, "CampaignDetailLayout");
+const CampaignOverview = page(campaignDetailPage, "CampaignOverview");
+const CampaignSettingsPage = page(() => import("@/features/campaigns/CampaignSettingsPage"), "CampaignSettingsPage");
+const LivePage = page(() => import("@/features/campaigns/LivePage"), "LivePage");
+const NewCampaignPage = page(() => import("@/features/campaigns/NewCampaignPage"), "NewCampaignPage");
+const compliancePages = () => import("@/features/compliance/CompliancePages");
+const CallingWindowsPage = page(compliancePages, "CallingWindowsPage");
+const ConsentPage = page(compliancePages, "ConsentPage");
+const DncPage = page(compliancePages, "DncPage");
+const contactListsPage = () => import("@/features/contacts/ContactListsPage");
+const ContactListDetailPage = page(contactListsPage, "ContactListDetailPage");
+const ContactListsPage = page(contactListsPage, "ContactListsPage");
+const FlowBuilderPage = page(() => import("@/features/flows/FlowBuilderPage"), "FlowBuilderPage");
+const flowsPage = () => import("@/features/flows/FlowsPage");
+const FlowVersionsPage = page(flowsPage, "FlowVersionsPage");
+const FlowsPage = page(flowsPage, "FlowsPage");
+const helpPages = () => import("@/features/support/HelpPages");
+const HelpPage = page(helpPages, "HelpPage");
+const ContactPage = page(helpPages, "ContactPage");
+const SupportInbox = page(() => import("@/features/support/SupportInbox"), "SupportInbox");
+const AdminArea = lazy(async () => {
+  const { RequireAdmin, AdminShell } = await adminPortal();
+  return {
+    default: () => (
+      <RequireAdmin>
+        <AdminShell>
+          <Suspense fallback={<Waiting />}>
+            <Outlet />
+          </Suspense>
+        </AdminShell>
+      </RequireAdmin>
+    ),
+  };
+});
+
+function Waiting({ label = "Loading" }: { label?: string }) {
+  return (
+    <div className="flex min-h-dvh items-center justify-center">
+      <PulseLoader label={label} />
+    </div>
+  );
+}
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -87,11 +129,7 @@ function RequireSession({ children }: { children: ReactNode }) {
   const location = useLocation();
 
   if (isLoading) {
-    return (
-      <div className="flex min-h-dvh items-center justify-center">
-        <PulseLoader label="Checking your session" />
-      </div>
-    );
+    return <Waiting label="Checking your session" />;
   }
   if (!isAuthenticated) {
     return <Navigate to="/login" replace state={{ from: location.pathname }} />;
@@ -129,8 +167,10 @@ export function App() {
       <BrowserRouter>
         <AppIdentity />
         <SessionProvider>
+          <Suspense fallback={<Waiting />}>
           <Routes>
             <Route path="/login" element={<LoginPage />} />
+            <Route path="/contact" element={<ContactPage />} />
             <Route path="/admin/login" element={<AdminLoginPage />} />
 
             {/* System administration. A separate area with its own sign-in:
@@ -138,15 +178,10 @@ export function App() {
                 tenant-scoped screens below would have anything to show. */}
             <Route
               path="/admin"
-              element={
-                <RequireAdmin>
-                  <AdminShell>
-                    <Outlet />
-                  </AdminShell>
-                </RequireAdmin>
-              }
+              element={<AdminArea />}
             >
               <Route index element={<AdminOverviewPage />} />
+              <Route path="support" element={<SupportInbox />} />
               <Route path=":resource" element={<AdminListPage />} />
               <Route path=":resource/new" element={<AdminCreatePage />} />
               <Route path=":resource/:id" element={<AdminEditPage />} />
@@ -207,6 +242,8 @@ export function App() {
                 <Route path="windows" element={<CallingWindowsPage />} />
               </Route>
 
+              <Route path="/help" element={<HelpPage />} />
+
               {/* --- admin ----------------------------------------- */}
               <Route path="/caller-ids" element={<CallerIdsPage />} />
               <Route path="/access-keys" element={<AccessKeysPage />} />
@@ -224,6 +261,7 @@ export function App() {
               />
             </Route>
           </Routes>
+          </Suspense>
         </SessionProvider>
       </BrowserRouter>
     </QueryClientProvider>

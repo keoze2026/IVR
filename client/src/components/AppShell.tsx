@@ -4,7 +4,7 @@
  */
 
 import { useQueries, useQuery } from "@tanstack/react-query";
-import type { ReactNode } from "react";
+import { Suspense, type ReactNode } from "react";
 import { NavLink, Outlet } from "react-router-dom";
 
 import {
@@ -57,6 +57,10 @@ const NAV: { label: string; items: MenuEntry[] }[] = [
       { to: "/wallet", label: "Wallets", icon: WalletIcon },
       { to: "/tariffs", label: "Tariffs", icon: ChartIcon },
     ],
+  },
+  {
+    label: "Support",
+    items: [{ to: "/help", label: "Help", icon: UsersIcon }],
   },
 ];
 
@@ -159,7 +163,10 @@ export function AppShell() {
         </>
       }
     >
-      <Outlet />
+      {/* The menu stays while a screen downloads. */}
+      <Suspense fallback={<PulseLoader label="Loading" />}>
+        <Outlet />
+      </Suspense>
     </Shell>
   );
 }
