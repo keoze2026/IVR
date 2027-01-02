@@ -15,6 +15,7 @@ from apps.campaigns.pacer import (
     release_tick_lock,
     slow_down,
 )
+from apps.common import notify
 from apps.common.enums import CampaignStatus
 
 logger = logging.getLogger("ivr.dialer")
@@ -94,6 +95,7 @@ def promote_scheduled():
                 status=CampaignStatus.FAILED,
                 pause_reason="Preflight failed at scheduled start",
             )
+            notify.job(campaign.pk, "blocked", "It did not pass the launch checks")
             logger.warning("scheduled campaign blocked by preflight",
                            extra={"campaign": str(campaign.pk)})
         except CampaignStateError:

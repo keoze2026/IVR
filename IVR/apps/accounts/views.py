@@ -12,6 +12,7 @@ Both principals are supported. A session user and an API key duck-type the same
 contract, and the client should not have to care which one it is holding.
 """
 
+from django.conf import settings
 from django.utils import timezone
 from rest_framework import serializers, status, viewsets
 from rest_framework.decorators import action
@@ -215,8 +216,8 @@ class APIKeyViewSet(TenantViewSetMixin, AuditedActionMixin, viewsets.ModelViewSe
         return Response(self.get_serializer(key).data)
 
 
-#: Failed sign-ins tolerated before an account is frozen. Five characters is
-#: only safe behind a counter like this.
+#: Failed sign-ins tolerated before an account is frozen. A short code is only
+#: safe behind a counter like this.
 LOGIN_MAX_ATTEMPTS = 6
 
 #: The per-address limit is deliberately far looser than the per-account one.
@@ -250,8 +251,6 @@ class LoginView(APIView):
     def post(self, request):
         from django.contrib.auth import authenticate
 
-        from apps.accounts.authentication import issue_user_token
-
         username = (request.data.get("username") or "").strip()
         password = request.data.get("password") or ""
 
@@ -265,30 +264,20 @@ class LoginView(APIView):
 
         # Rate limit before authenticating, not after.
         #
-        # An employee access code is five characters, which is short enough to
-        # guess offline in seconds and therefore only safe behind a counter.
+        # An employee access code is short enough to guess offline, and is
+        # therefore only safe behind a counter.
         # Keyed on the username so one account being attacked cannot lock the
         # rest of the office out, and on the source address so a spray across
         # many usernames is caught too.
         from django.core.cache import cache
 
-        source = request.META.get("HTTP_X_FORWARDED_FOR", "").split(",")[0].strip()
-        source = source or request.META.get("REMOTE_ADDR", "")
         buckets = [
             (f"login-fail:user:{username.lower()}", LOGIN_MAX_ATTEMPTS),
-            (f"login-fail:ip:{source}", LOGIN_MAX_ATTEMPTS_PER_ADDRESS),
+            (f"login-fail:ip:{_source_address(request)}",
+             LOGIN_MAX_ATTEMPTS_PER_ADDRESS),
         ]
         if any((cache.get(name) or 0) >= limit for name, limit in buckets):
-            return Response(
-                {"error": {
-                    "code": "too_many_attempts",
-                    "message": (
-                        "Too many failed attempts. Wait 15 minutes, or ask an "
-                        "administrator to issue a new code."
-                    ),
-                }},
-                status=status.HTTP_429_TOO_MANY_REQUESTS,
-            )
+            return _locked_out()
 
         # Names are matched without regard to case.
         #
@@ -306,14 +295,7 @@ class LoginView(APIView):
         user = authenticate(request, username=stored or username, password=password)
         if user is None or not user.is_active:
             for name, _limit in buckets:
-                # add() then incr() so the window starts at the first failure
-                # and is not extended by later ones — a fixed cooling-off
-                # period rather than one an attacker can keep pushing back.
-                if cache.add(name, 1, LOGIN_LOCKOUT_SECONDS) is False:
-                    try:
-                        cache.incr(name)
-                    except ValueError:
-                        cache.set(name, 1, LOGIN_LOCKOUT_SECONDS)
+                _count_failure(name)
             return refused
 
         # Only the account's own counter is cleared. Leaving the address
@@ -321,21 +303,117 @@ class LoginView(APIView):
         # successfully as themselves between attempts.
         cache.delete(buckets[0][0])
 
-        return Response(
-            {
-                "token": issue_user_token(user),
-                "user": {
-                    "id": str(user.pk),
-                    "username": user.get_username(),
-                    "email": user.email,
-                    "role": user.role,
-                    "is_superuser": user.is_superuser,
-                    "organization": str(user.organization_id)
-                    if user.organization_id
-                    else None,
-                },
-            }
-        )
+        if settings.MFA_REQUIRED or user.mfa_enabled:
+            from apps.accounts import mfa
+
+            return Response(mfa.begin(user))
+        return _signed_in(user)
+
+
+class MFAView(APIView):
+    """
+    `POST /api/v1/auth/mfa/` — step two: the challenge and the six digits.
+
+    Six digits is a million guesses, so this has its own counter. Passing step
+    one again does not clear it, otherwise somebody who knows the access code
+    could keep buying fresh attempts.
+    """
+
+    authentication_classes: list = []
+    permission_classes: list = []
+
+    def post(self, request):
+        from django.core.cache import cache
+
+        from apps.accounts import mfa
+
+        user = mfa.user_for_challenge(str(request.data.get("challenge") or ""))
+        if user is None:
+            return Response(
+                {"error": {"code": "challenge_expired",
+                           "message": "That took too long. Sign in again."}},
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
+        bucket = f"mfa-fail:user:{user.pk}"
+        # Counted before checking, so requests sent together cannot all slip in
+        # under the limit. A correct code clears the count.
+        if _count_failure(bucket) > LOGIN_MAX_ATTEMPTS:
+            return _locked_out()
+
+        was_enabled = user.mfa_enabled
+        code = "".join(str(request.data.get("code") or "").split())
+        if not mfa.finish(user, code):
+            return Response(
+                {"error": {"code": "invalid_code",
+                           "message": "That six-digit code was not accepted."}},
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
+        cache.delete(bucket)
+        if not was_enabled:
+            from apps.accounts.models import AuditLogEntry
+
+            AuditLogEntry.objects.create(
+                organization=user.organization, actor=user, action="mfa.enable",
+                target_type="User", target_id=str(user.pk),
+            )
+        return _signed_in(user)
+
+
+def _source_address(request) -> str:
+    forwarded = request.META.get("HTTP_X_FORWARDED_FOR", "").split(",")[0].strip()
+    return forwarded or request.META.get("REMOTE_ADDR", "")
+
+
+def _count_failure(name: str) -> int:
+    """
+    Add one to a counter and return it.
+
+    add() then incr() so the window starts at the first failure and is not
+    extended by later ones: a fixed cooling-off period rather than one an
+    attacker can keep pushing back.
+    """
+    from django.core.cache import cache
+
+    if cache.add(name, 1, LOGIN_LOCKOUT_SECONDS):
+        return 1
+    try:
+        return cache.incr(name)
+    except ValueError:  # expired in between
+        cache.set(name, 1, LOGIN_LOCKOUT_SECONDS)
+        return 1
+
+
+def _locked_out() -> Response:
+    return Response(
+        {"error": {
+            "code": "too_many_attempts",
+            "message": (
+                "Too many failed attempts. Wait 15 minutes, or ask an "
+                "administrator to issue a new code."
+            ),
+        }},
+        status=status.HTTP_429_TOO_MANY_REQUESTS,
+    )
+
+
+def _signed_in(user) -> Response:
+    from apps.accounts.authentication import issue_user_token
+
+    return Response(
+        {
+            "token": issue_user_token(user),
+            "user": {
+                "id": str(user.pk),
+                "username": user.get_username(),
+                "email": user.email,
+                "role": user.role,
+                "is_superuser": user.is_superuser,
+                "organization": str(user.organization_id)
+                if user.organization_id
+                else None,
+            },
+        }
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -349,7 +427,10 @@ class LoginView(APIView):
 #: happen. Losing eight symbols costs about a bit of entropy; the code is not
 #: the only credential, so that is the right trade.
 CODE_ALPHABET = "ACDEFGHJKMNPQRTUVWXY2346799"
-CODE_LENGTH = 5
+#:
+#: Eight characters is about 280 billion codes. Codes issued at five still work
+#: until they are replaced.
+CODE_LENGTH = 8
 
 
 def generate_access_code() -> str:
@@ -371,11 +452,12 @@ class EmployeeSerializer(serializers.ModelSerializer):
         fields = [
             "id", "username", "first_name", "last_name", "email", "role",
             "organization", "is_active", "last_seen_at", "full_name", "has_code",
+            "mfa_enabled",
         ]
         # Writable, `organization` would let an owner move someone into another
         # customer's account.
         read_only_fields = ["id", "organization", "last_seen_at", "full_name",
-                            "has_code"]
+                            "has_code", "mfa_enabled"]
 
     def get_full_name(self, obj) -> str:
         return f"{obj.first_name} {obj.last_name}".strip() or obj.username
@@ -406,6 +488,7 @@ class EmployeeViewSet(TenantViewSetMixin, AuditedActionMixin, viewsets.ModelView
         "create": "org.manage",
         "partial_update": "org.manage",
         "reset_code": "org.manage",
+        "reset_2fa": "org.manage",
         "default": "org.manage",
     }
 
@@ -456,3 +539,13 @@ class EmployeeViewSet(TenantViewSetMixin, AuditedActionMixin, viewsets.ModelView
         body = self.get_serializer(user).data
         body["access_code"] = code
         return Response(body)
+
+    @action(detail=True, methods=["post"], url_path="reset-2fa")
+    def reset_2fa(self, request, pk=None):
+        """For a lost phone: their next sign-in sets up a new authenticator."""
+        from apps.accounts import mfa
+
+        user = self.get_object()
+        mfa.reset(user)
+        self.audit("employee.reset_2fa", user)
+        return Response(self.get_serializer(user).data)

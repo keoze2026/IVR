@@ -345,6 +345,9 @@ def maybe_complete(campaign) -> bool:
         from apps.telemetry.tasks import flush_campaign_counters
 
         flush_campaign_counters.delay(str(campaign.pk))
+        from apps.common import notify
+
+        notify.job(campaign.pk, "completed")
         logger.info("campaign completed", extra={"campaign": str(campaign.pk)})
     return bool(updated)
 

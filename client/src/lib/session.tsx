@@ -8,7 +8,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useMemo, type ReactNode } from "react";
 
-import { login as postLogin, logout as postLogout } from "./api";
+import { logout as postLogout } from "./api";
 import { capabilitiesFor } from "./capabilities";
 import { ApiError } from "./errors";
 import type { Capability, Me } from "@/types/domain";
@@ -18,9 +18,6 @@ interface SessionValue {
   capabilities: Set<Capability>;
   isLoading: boolean;
   isAuthenticated: boolean;
-  signIn: (apiKey: string) => Promise<void>;
-  /** Employee sign-in: their name and the short code they were issued. */
-  signInWithCode: (username: string, code: string) => Promise<void>;
   signOut: () => Promise<void>;
 }
 
@@ -59,46 +56,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       capabilities: capabilitiesFor(me?.role ?? "", me?.capabilities),
       isLoading,
       isAuthenticated: me !== null,
-
-      /**
-       * Sign in, then re-resolve who we are *before* returning.
-       *
-       * The order matters. Clearing the cache drops the session query with it,
-       * and nothing re-runs it on its own — so navigating straight after a
-       * clear lands on a guarded route with no session and bounces back to
-       * the login screen, having just logged in successfully. `fetchQuery`
-       * repopulates the cache and the mounted observer picks it up.
-       */
-      signIn: async (apiKey: string) => {
-        await postLogin(apiKey);
-        queryClient.clear();
-        await queryClient.fetchQuery({
-          queryKey: SESSION_KEY,
-          queryFn: fetchMe,
-        });
-      },
-
-      signInWithCode: async (username: string, code: string) => {
-        const response = await fetch("/bff/staff-login", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          credentials: "same-origin",
-          body: JSON.stringify({ username, code }),
-        });
-        if (!response.ok) {
-          const payload = await response.json().catch(() => null);
-          throw new ApiError(
-            response.status,
-            payload?.error ?? null,
-            "Sign in failed.",
-          );
-        }
-        queryClient.clear();
-        await queryClient.fetchQuery({
-          queryKey: SESSION_KEY,
-          queryFn: fetchMe,
-        });
-      },
 
       signOut: async () => {
         // An administrator goes back to their own sign-in, which also keeps the

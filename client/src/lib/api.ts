@@ -150,23 +150,6 @@ export function query(params: Record<string, unknown>): string {
 
 // --- session ----------------------------------------------------------
 
-export async function login(apiKey: string): Promise<void> {
-  const response = await fetch("/bff/login", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    credentials: "same-origin",
-    body: JSON.stringify({ apiKey }),
-  });
-  if (!response.ok) {
-    const payload = await response.json().catch(() => null);
-    const envelope =
-      payload && typeof payload === "object" && "error" in payload
-        ? ((payload as { error: ApiErrorBody }).error ?? null)
-        : null;
-    throw new ApiError(response.status, envelope, "Sign in failed.");
-  }
-}
-
 export async function logout(): Promise<void> {
   await fetch("/bff/logout", { method: "POST", credentials: "same-origin" });
 }

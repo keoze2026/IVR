@@ -207,10 +207,10 @@ frequency caps. It cannot make an unwanted call welcome.
 - [x] Container runs as non-root (uid 10001)
 - [x] `statement_timeout=15s` — no runaway query holds a dispatch worker
 - [x] Audit log is append-only and unmodifiable through the admin
+- [x] Two-step sign-in (authenticator app) for every person; see `apps/accounts/mfa.py`
 
 ### Known gaps
 
-- MFA is a field on `User`, not an enforced flow
 - No secret-manager integration; secrets arrive as environment variables
 - No per-tenant encryption keys — one pepper platform-wide
 - Rate limiting is per-organisation, not per-key

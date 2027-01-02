@@ -5,13 +5,11 @@
  * is not an application — no business logic lives here, and anything that
  * looks like a decision belongs in Django where it can be audited.
  *
- * In production it also serves the built SP
- * A, so the whole portal is one
+ * In production it also serves the built SPA, so the whole portal is one
  * origin and CORS never enters the picture.
  */
 
-import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -23,13 +21,18 @@ import { logger } from "hono/logger";
 import { authRoutes } from "./auth/routes.js";
 import { readSession } from "./auth/session.js";
 import { proxyRoutes } from "./proxy.js";
+import { securityHeaders } from "./security.js";
 import { apiBase, apiUrl, safeJson } from "./upstream.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const distDir = resolve(here, "..", "dist");
 
+/** The page shell, read once: it only changes with a new image. */
+const shell = existsSync(distDir) ? readFileSync(join(distDir, "index.html"), "utf8") : "";
+
 const app = new Hono();
 app.use("*", logger());
+app.use("*", securityHeaders(shell));
 
 // --- health -----------------------------------------------------------
 app.get("/bff/health", (c) => c.json({ status: "ok", upstream: apiBase() }));
@@ -85,18 +88,39 @@ app.get("/bff/me", async (c) => {
   );
 });
 
+/** The one thing a visitor may read before signing in: how to reach us. */
+app.get("/bff/contact", async (c) => {
+  const upstream = await fetch(apiUrl("support/contact/")).catch(() => null);
+  if (!upstream?.ok) return c.json({ error: { code: "unavailable" } }, 503);
+  return c.json((await safeJson(upstream)) as Record<string, string>);
+});
+
 // --- API passthrough --------------------------------------------------
 app.route("/bff/api", proxyRoutes);
 
 // --- SPA --------------------------------------------------------------
-if (existsSync(distDir)) {
-  app.use("/assets/*", serveStatic({ root: "./dist" }));
+if (shell) {
+  app.use(
+    "/assets/*",
+    serveStatic({
+      root: "./dist",
+      // Built files carry a fingerprint in their name, so a browser may keep
+      // them for good. The icons and offline page in assets/pwa do not.
+      onFound: (path, c) => {
+        if (!path.includes("/pwa/")) {
+          c.header("Cache-Control", "public, max-age=31536000, immutable");
+        }
+      },
+    }),
+  );
   app.use("/favicon.ico", serveStatic({ root: "./dist" }));
 
   // Client-side routing: anything not under /bff falls through to the shell.
-  app.get("*", async (c) => {
-    if (c.req.path.startsWith("/bff")) return c.notFound();
-    return c.html(await readFile(join(distDir, "index.html"), "utf8"));
+  app.get("*", (c) => {
+    if (/^\/(bff|assets)\//.test(c.req.path)) return c.notFound();
+    // Always re-checked, so a new build is picked up at the next page load.
+    c.header("Cache-Control", "no-cache");
+    return c.html(shell);
   });
 }
 

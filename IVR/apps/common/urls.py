@@ -22,15 +22,23 @@ from apps.accounts.platform import (
     platform_overview,
     platform_schema,
 )
+from apps.accounts.support import (
+    ContactDetailsView,
+    SupportChatView,
+    SupportInboxView,
+    SupportReplyView,
+)
 from apps.accounts.views import (
     APIKeyViewSet,
     EmployeeViewSet,
     LoginView,
     MeView,
+    MFAView,
 )
 from apps.campaigns.pool_views import (
     AudioPoolViewSet,
     CLIPoolViewSet,
+    PaymentWebhookView,
     TariffViewSet,
     WalletViewSet,
 )
@@ -76,6 +84,11 @@ urlpatterns = [
     # before the router so "me" cannot be shadowed by a future detail route.
     path("me/", MeView.as_view(), name="me"),
     path("auth/login/", LoginView.as_view(), name="login"),
+    path("auth/mfa/", MFAView.as_view(), name="mfa"),
+    path("support/contact/", ContactDetailsView.as_view(), name="support-contact"),
+    path("support/messages/", SupportChatView.as_view(), name="support-chat"),
+    path("payments/webhook/<str:provider>/", PaymentWebhookView.as_view(),
+         name="payment-webhook"),
     path("quick-dial/", QuickDialView.as_view(), name="quick-dial"),
     path("carriers/health/", CarrierHealthView.as_view(), name="carrier-health"),
 
@@ -83,6 +96,10 @@ urlpatterns = [
     # tenant-scoped; see apps/accounts/platform.py.
     path("platform/schema/", platform_schema, name="platform-schema"),
     path("platform/overview/", platform_overview, name="platform-overview"),
+    # Before the generic routes, which would read "support" as a model name.
+    path("platform/support/", SupportInboxView.as_view(), name="support-inbox"),
+    path("platform/support/<uuid:user_id>/", SupportReplyView.as_view(),
+         name="support-reply"),
     path(
         "platform/<str:resource>/",
         PlatformViewSet.as_view({"get": "list", "post": "create"}),
@@ -92,6 +109,11 @@ urlpatterns = [
         "platform/<str:resource>/<str:pk>/reset-code/",
         PlatformViewSet.as_view({"post": "reset_code"}),
         name="platform-reset-code",
+    ),
+    path(
+        "platform/<str:resource>/<str:pk>/reset-2fa/",
+        PlatformViewSet.as_view({"post": "reset_2fa"}),
+        name="platform-reset-2fa",
     ),
     path(
         "platform/<str:resource>/<str:pk>/",

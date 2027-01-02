@@ -33,6 +33,7 @@ import {
   useCreateEmployee,
   useEmployees,
   useResetEmployeeCode,
+  useResetTwoStep,
   useUpdateEmployee,
   type Employee,
   type IssuedEmployee,
@@ -133,10 +134,12 @@ export function PeoplePage() {
   const create = useCreateEmployee();
   const reset = useResetEmployeeCode();
   const update = useUpdateEmployee();
+  const resetTwoStep = useResetTwoStep();
 
   const [form, setForm] = useState(EMPTY);
   const [adding, setAdding] = useState(false);
   const [issued, setIssued] = useState<IssuedEmployee | null>(null);
+  const [confirmTwoStep, setConfirmTwoStep] = useState<Employee | null>(null);
   const [confirmReset, setConfirmReset] = useState<Employee | null>(null);
 
   const mayManage = capabilities.has("org.manage");
@@ -197,6 +200,7 @@ export function PeoplePage() {
                   <th>Signs in as</th>
                   <th>Can do</th>
                   <th>Last seen</th>
+                  <th>Two-step</th>
                   <th>Status</th>
                   <th><span className="sr-only">Actions</span></th>
                 </tr>
@@ -208,6 +212,7 @@ export function PeoplePage() {
                     <td className="font-mono">{person.username}</td>
                     <td>{ROLES.find((r) => r.value === person.role)?.label ?? person.role}</td>
                     <td>{person.last_seen_at ? formatDateTime(person.last_seen_at) : "Never"}</td>
+                    <td>{person.mfa_enabled ? "On" : "Not set up"}</td>
                     <td>
                       <Badge tone={person.is_active ? "good" : "bad"}>
                         {person.is_active ? "Active" : "Blocked"}
@@ -222,6 +227,11 @@ export function PeoplePage() {
                         >
                           New code
                         </Button>
+                        {person.mfa_enabled && (
+                          <Button dense type="button" onClick={() => setConfirmTwoStep(person)}>
+                            Lost phone
+                          </Button>
+                        )}
                         <Button
                           dense
                           type="button"
@@ -325,6 +335,39 @@ export function PeoplePage() {
               </Button>
             </div>
           </form>
+        </Modal>
+      )}
+
+      {confirmTwoStep && (
+        <Modal
+          title={`Reset two-step sign-in for ${confirmTwoStep.full_name}?`}
+          onClose={() => setConfirmTwoStep(null)}
+        >
+          <div className="space-y-4">
+            <p className="text-sm text-ash">
+              Their old phone stops working for sign-in. The next time they sign
+              in, they link a new one. If the phone was stolen, issue a new code
+              too.
+            </p>
+            {resetTwoStep.error && <ErrorState error={resetTwoStep.error} />}
+            <div className="flex flex-wrap justify-end gap-2 border-t border-edge pt-4">
+              <Button type="button" variant="ghost" onClick={() => setConfirmTwoStep(null)}>
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                variant="primary"
+                loading={resetTwoStep.isPending}
+                onClick={() =>
+                  resetTwoStep.mutate(confirmTwoStep.id, {
+                    onSuccess: () => setConfirmTwoStep(null),
+                  })
+                }
+              >
+                Reset
+              </Button>
+            </div>
+          </div>
         </Modal>
       )}
 

@@ -10,12 +10,60 @@ import {
   useCreateTariff,
   useDeleteTariff,
   useTariffs,
+  useTopUp,
   useWallet,
 } from "@/lib/queries/resources";
+import { useCan } from "@/lib/session";
+
+/** Pay on the payment company's own page. No card details are typed here. */
+function TopUpPanel({ currency }: { currency: string }) {
+  const [amount, setAmount] = useState("50");
+  const topUp = useTopUp();
+  const result = new URLSearchParams(window.location.search).get("topup");
+
+  return (
+    <Panel className="space-y-3 p-5">
+      {result === "done" && (
+        <p role="status" className="text-sm font-semibold text-live-bright">
+          Thank you. The credit appears here as soon as the payment is confirmed.
+        </p>
+      )}
+      {result === "cancelled" && (
+        <p role="status" className="text-sm text-ash">Payment cancelled. Nothing was charged.</p>
+      )}
+      <form
+        className="flex flex-wrap items-end gap-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          topUp.mutate(amount, { onSuccess: ({ url }) => window.location.assign(url) });
+        }}
+      >
+        <label className="eyebrow">
+          Top up ({currency})
+          <Input
+            type="number"
+            min={5}
+            max={5000}
+            step="0.01"
+            required
+            value={amount}
+            onChange={(e) => setAmount(e.target.value)}
+            className="mt-1.5 w-36"
+          />
+        </label>
+        <Button type="submit" variant="primary" loading={topUp.isPending || topUp.isSuccess}>
+          Pay online
+        </Button>
+        {topUp.error && <span role="alert" className="text-sm text-rust">{topUp.error.message}</span>}
+      </form>
+    </Panel>
+  );
+}
 
 export function WalletPage() {
   const { data, isLoading } = useWallet();
   const wallet = data?.results?.[0];
+  const mayPay = useCan("org.manage");
   const balance = Number(wallet?.balance ?? 0);
   const credits = (wallet?.recent ?? []).filter((e) => Number(e.amount) > 0);
   const debits = (wallet?.recent ?? []).filter((e) => Number(e.amount) < 0);
@@ -32,6 +80,8 @@ export function WalletPage() {
         <Stat label="Credits" value={`$${creditSum.toFixed(2)}`} denominator={`${credits.length} transactions`} tone="live" />
         <Stat label="Debits" value={`$${debitSum.toFixed(2)}`} denominator={`${debits.length} transactions`} tone="rust" />
       </div>
+
+      {wallet?.topup_enabled && mayPay && <TopUpPanel currency={wallet.currency} />}
 
       <Panel className="overflow-hidden">
         {isLoading && <TableSkeleton rows={2} />}

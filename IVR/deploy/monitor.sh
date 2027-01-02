@@ -57,6 +57,10 @@ if [ -z "$(find "$BACKUP_DIR" -name '*.dump' -mmin -1560 2>/dev/null | head -1)"
     problems+=("no database backup in the last 26 hours")
 fi
 
+if [ -z "$(find "$BACKUP_DIR/files" -maxdepth 1 -name '20*' ! -name '*.partial' -mmin -1560 2>/dev/null | head -1)" ]; then
+    problems+=("no backup of recordings in the last 26 hours")
+fi
+
 now=""
 [ "${#problems[@]}" -gt 0 ] && now=$(printf '%s; ' "${problems[@]}")
 before=$(cat "$STATE" 2>/dev/null || true)

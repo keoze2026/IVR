@@ -622,6 +622,8 @@ export interface Employee {
   last_seen_at: string | null;
   full_name: string;
   has_code: boolean;
+  /** Whether an authenticator app is linked. */
+  mfa_enabled: boolean;
 }
 
 export interface IssuedEmployee extends Employee {
@@ -653,6 +655,16 @@ export function useResetEmployeeCode() {
   return useMutation<IssuedEmployee, ApiError, string>({
     mutationFn: (id) =>
       request<IssuedEmployee>(`employees/${id}/reset-code/`, { method: "POST" }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["employees"] }),
+  });
+}
+
+/** For a lost phone: their next sign-in links a new authenticator app. */
+export function useResetTwoStep() {
+  const qc = useQueryClient();
+  return useMutation<Employee, ApiError, string>({
+    mutationFn: (id) =>
+      request<Employee>(`employees/${id}/reset-2fa/`, { method: "POST" }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["employees"] }),
   });
 }
@@ -825,6 +837,8 @@ export interface WalletData {
   balance: string;
   currency: string;
   low_balance_threshold: string;
+  /** Whether an online payment company is set up. */
+  topup_enabled: boolean;
   recent: WalletEntry[];
 }
 
@@ -833,6 +847,14 @@ export function useWallet() {
     queryKey: ["wallet"],
     refetchInterval: LIVE_REFRESH_MS,
     queryFn: () => request<PagedResponse<WalletData>>("wallet/"),
+  });
+}
+
+/** Opens the payment company's page; the wallet changes once it is paid. */
+export function useTopUp() {
+  return useMutation<{ url: string }, ApiError, string>({
+    mutationFn: (amount) =>
+      request<{ url: string }>("wallet/topup/", { method: "POST", body: { amount } }),
   });
 }
 

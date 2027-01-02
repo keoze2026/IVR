@@ -1,34 +1,115 @@
 /**
  * Session endpoints.
  *
- * Login is "paste your ivrk_ key once" because that is the only credential
- * the backend accepts (docs/API-GAPS.md G-05). The key is validated upstream
- * before a session exists, so a bad paste fails immediately with the real
- * message rather than 401-ing on the next screen.
- */
-
-import { Hono } from "hono";
-
-import { pwaRoutes } from "../pwa.js";
-import { getWebSocketToken } from "./provider.js";
-
-import { createSession, destroySession, readSession } from "./session.js";
-import { apiUrl, probeCredential } from "../upstream.js";
-
-const KEY_PATTERN = /^ivrk_[A-Za-z0-9_-]{20,}$/;
-
-/**
- * The caller's own address, for the upstream sign-in rate limiter.
+ * Signing in is two requests: a name with a code or password, then the six
+ * digits from an authenticator app. Django decides both; no session exists
+ * here until it has handed over a token. What goes back to the browser after
+ * the first request is a challenge that opens nothing by itself.
  *
- * Without this, every employee's attempt looks to Django like it came from
- * this process, and the per-address counter would be shared by the whole
- * company. Taken from the socket rather than the request, for the same reason
- * the proxy does: a client-supplied value is a client-chosen value.
+ * Access keys (`ivrk_`) are for machines calling the API and cannot open a
+ * portal session, which would be a way in with no second step.
  */
-function callerAddress(env: unknown): string {
-  const incoming = (env as { incoming?: { socket?: { remoteAddress?: string } } })
-    ?.incoming;
-  return incoming?.socket?.remoteAddress ?? "";
+
+import { Hono, type Context } from "hono";
+
+import { forwardedFor } from "../address.js";
+import { pwaRoutes } from "../pwa.js";
+import { apiUrl, safeJson } from "../upstream.js";
+import { getWebSocketToken } from "./provider.js";
+import { createSession, destroySession, readSession } from "./session.js";
+
+type Door = "admin" | "staff";
+
+interface SignInAnswer {
+  token?: string;
+  user?: { username: string; is_superuser: boolean };
+  mfa?: "setup" | "verify";
+  challenge?: string;
+  is_superuser?: boolean;
+  secret?: string;
+  otpauth_uri?: string;
+  error?: { code?: string };
+}
+
+const problem = (
+  c: Context,
+  status: 401 | 403 | 429 | 502 | 503,
+  code: string,
+  message: string,
+) => c.json({ error: { code, message } }, status);
+
+/** Ask Django, then open a session, pass on the second step, or refuse. */
+async function signIn(
+  c: Context,
+  door: Door,
+  path: string,
+  body: Record<string, string>,
+  refusal: string,
+) {
+  let upstream: Response;
+  try {
+    upstream = await fetch(apiUrl(path), {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Forwarded-For": forwardedFor(c),
+      },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    return problem(
+      c, 502, "upstream_unreachable",
+      "The service is not responding. Try again shortly.",
+    );
+  }
+
+  const answer = (await safeJson(upstream)) as SignInAnswer | null;
+
+  // Being locked out is the one failure a person can act on, so it is said.
+  // Everything else is one vague refusal, which tells a guesser nothing.
+  if (upstream.status === 429) {
+    return problem(
+      c, 429, "too_many_attempts",
+      "Too many attempts. Wait 15 minutes, or ask your administrator for help.",
+    );
+  }
+  if (upstream.status >= 500 || (upstream.ok && !answer)) {
+    return problem(
+      c, 503, "upstream_unavailable",
+      "The service is unavailable. Try again shortly.",
+    );
+  }
+  if (!upstream.ok) {
+    return problem(c, 401, answer?.error?.code ?? "invalid_credentials", refusal);
+  }
+
+  // Only platform administrators may use the administration door. The server
+  // would refuse everybody else every record behind it anyway.
+  if (door === "admin" && !(answer?.user?.is_superuser ?? answer?.is_superuser)) {
+    return problem(
+      c, 403, "not_an_administrator",
+      "That account is not a system administrator.",
+    );
+  }
+
+  if (answer?.mfa) {
+    const { mfa, challenge, secret, otpauth_uri } = answer;
+    return c.json({ mfa, challenge, secret, otpauth_uri });
+  }
+  if (!answer?.token || !answer.user) {
+    return problem(c, 503, "upstream_unavailable", "The service is unavailable.");
+  }
+  await createSession(
+    c, answer.token, door === "admin" ? "admin" : "key", answer.user.username,
+  );
+  return c.json({ user: answer.user });
+}
+
+const text = (value: unknown) => (typeof value === "string" ? value : "");
+
+async function fields(c: Context): Promise<Record<string, unknown>> {
+  const body: unknown = await c.req.json().catch(() => null);
+  return body && typeof body === "object" ? (body as Record<string, unknown>) : {};
 }
 
 export const authRoutes = new Hono();
@@ -36,204 +117,36 @@ export const authRoutes = new Hono();
 // The service worker lives under /bff with the other server routes.
 authRoutes.route("/", pwaRoutes);
 
-authRoutes.post("/login", async (c) => {
-  const body = await c.req.json<{ apiKey?: string }>().catch(() => ({}) as never);
-  const apiKey = (body.apiKey ?? "").trim();
-
-  // One shape of failure for everything a caller could get wrong: blank,
-  // malformed, unknown, revoked, expired, or out-of-network. Distinguishing
-  // them tells whoever is probing which of those they are looking at, and the
-  // legitimate user cannot act on the difference anyway.
-  const rejected = c.json(
-    {
-      error: {
-        code: "invalid_credentials",
-        message: "That key was not accepted.",
-      },
-    },
-    401,
-  );
-
-  if (!apiKey || !KEY_PATTERN.test(apiKey)) return rejected;
-
-  const probe = await probeCredential(apiKey);
-  if (!probe.ok) {
-    // A 5xx upstream is not a credential problem, and saying so stops the
-    // user hunting for a key that was fine all along.
-    if (probe.status >= 500) {
-      return c.json(
-        {
-          error: {
-            code: "upstream_unavailable",
-            message: "The service is unavailable. Try again shortly.",
-          },
-        },
-        503,
-      );
-    }
-    return rejected;
-  }
-
-  await createSession(c, apiKey);
-  return c.json({ me: probe.me });
-});
-
-/**
- * Administrator sign-in: a username and a password, like anything else.
- *
- * Separate from /login because the credentials are a different shape and the
- * failure messages differ — an employee is told their access key was refused,
- * an administrator is told their password was. Both are deliberately vague
- * about *which* half was wrong.
- */
+/** Administrator: a username and a password. */
 authRoutes.post("/admin/login", async (c) => {
-  const body = await c.req
-    .json<{ username?: string; password?: string }>()
-    .catch(() => ({}) as never);
-  const username = (body.username ?? "").trim();
-  const password = body.password ?? "";
-
-  const rejected = c.json(
-    {
-      error: {
-        code: "invalid_credentials",
-        message: "That username and password were not accepted.",
-      },
-    },
-    401,
-  );
-  if (!username || !password) return rejected;
-
-  let upstream: Response;
-  try {
-    upstream = await fetch(apiUrl("auth/login/"), {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Forwarded-For": callerAddress(c.env),
-      },
-      body: JSON.stringify({ username, password }),
-    });
-  } catch {
-    return c.json(
-      {
-        error: {
-          code: "upstream_unreachable",
-          message: "The service is not responding. Try again shortly.",
-        },
-      },
-      502,
-    );
-  }
-
-  if (!upstream.ok) {
-    if (upstream.status >= 500) {
-      return c.json(
-        {
-          error: {
-            code: "upstream_unavailable",
-            message: "The service is unavailable. Try again shortly.",
-          },
-        },
-        503,
-      );
-    }
-    return rejected;
-  }
-
-  const payload = (await upstream.json()) as {
-    token: string;
-    user: { username: string; is_superuser: boolean };
-  };
-
-  // Only platform administrators may hold an admin session. An ordinary user
-  // with a password would otherwise be handed a session the portal renders the
-  // administration area for — the server would refuse every call behind it,
-  // but showing somebody a door that never opens is its own kind of broken.
-  if (!payload.user?.is_superuser) {
-    return c.json(
-      {
-        error: {
-          code: "not_an_administrator",
-          message: "That account is not a system administrator.",
-        },
-      },
-      403,
-    );
-  }
-
-  await createSession(c, payload.token, "admin", payload.user.username);
-  return c.json({ user: payload.user });
+  const body = await fields(c);
+  const refusal = "That username and password were not accepted.";
+  const username = text(body.username).trim();
+  const password = text(body.password);
+  if (!username || !password) return problem(c, 401, "invalid_credentials", refusal);
+  return signIn(c, "admin", "auth/login/", { username, password }, refusal);
 });
 
-/**
- * Employee sign-in: their name and the short code they were issued.
- *
- * The 429 from upstream is passed through rather than flattened into the
- * generic refusal. Being locked out is the one failure a person can actually
- * do something about — waiting, or asking for a new code — and hiding it just
- * has them retrying into a wall.
- */
+/** Employee: their name and the access code they were issued. */
 authRoutes.post("/staff-login", async (c) => {
-  const body = await c.req
-    .json<{ username?: string; code?: string }>()
-    .catch(() => ({}) as never);
-  const username = (body.username ?? "").trim();
-  const code = (body.code ?? "").trim();
+  const body = await fields(c);
+  const refusal = "That name and code were not accepted.";
+  const username = text(body.username).trim();
+  const password = text(body.code).trim();
+  if (!username || !password) return problem(c, 401, "invalid_credentials", refusal);
+  return signIn(c, "staff", "auth/login/", { username, password }, refusal);
+});
 
-  const rejected = c.json(
-    {
-      error: {
-        code: "invalid_credentials",
-        message: "That name and code were not accepted.",
-      },
-    },
-    401,
+/** Step two, for both: the six digits. */
+authRoutes.post("/mfa", async (c) => {
+  const body = await fields(c);
+  return signIn(
+    c,
+    body.door === "admin" ? "admin" : "staff",
+    "auth/mfa/",
+    { challenge: text(body.challenge), code: text(body.code) },
+    "That six-digit code was not accepted.",
   );
-  if (!username || !code) return rejected;
-
-  let upstream: Response;
-  try {
-    upstream = await fetch(apiUrl("auth/login/"), {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Forwarded-For": callerAddress(c.env),
-      },
-      body: JSON.stringify({ username, password: code }),
-    });
-  } catch {
-    return c.json(
-      {
-        error: {
-          code: "upstream_unreachable",
-          message: "The service is not responding. Try again shortly.",
-        },
-      },
-      502,
-    );
-  }
-
-  if (upstream.status === 429) {
-    return c.json(
-      {
-        error: {
-          code: "too_many_attempts",
-          message:
-            "Too many attempts. Wait 15 minutes, or ask your administrator for a new code.",
-        },
-      },
-      429,
-    );
-  }
-  if (!upstream.ok) return rejected;
-
-  const payload = (await upstream.json()) as {
-    token: string;
-    user: { username: string; is_superuser: boolean };
-  };
-  await createSession(c, payload.token, "key", payload.user.username);
-  return c.json({ user: payload.user });
 });
 
 authRoutes.post("/logout", async (c) => {

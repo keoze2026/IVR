@@ -33,11 +33,10 @@ graph moved.
 | Script | When | What it does |
 |---|---|---|
 | `deploy/monitor.sh` | every 5 minutes | Site, call webhook, every service, disk space, backup age. Messages on change, to the Telegram bot or webhook set in `/etc/ivr-monitor.env`. Log: `/var/log/ivr-monitor.log`. |
-| `deploy/backup-daily.sh` | 02:30 | Verified database dump in `/root/ivr-backups`, kept 14 days, copied to `BACKUP_REMOTE` if set. Log: `/var/log/ivr-backup.log`. |
+| `deploy/backup-daily.sh` | 02:30 | Verified database dump in `/root/ivr-backups`, plus recordings, uploads and prompts in `files/<date>` (needs `rsync`), kept 14 days, copied to `BACKUP_REMOTE` if set. Log: `/var/log/ivr-backup.log`. |
 
 Both run on the server itself, so an outside uptime check is still needed to
-hear about the whole server being down. Object storage (recordings, uploaded
-audio) is not backed up. The table below is the fuller target; only what is
+hear about the whole server being down. The table below is the fuller target; only what is
 listed above is implemented.
 
 ### Page immediately
@@ -118,7 +117,22 @@ them is a commercial and carrier-capacity decision, not a code change.
    state DB; 4-hour TTLs bound it, but a stuck campaign can hold a lot of
    hashes.
 
+## Moving to its own server
+
+1. New server: install Docker, git, rsync and nginx; clone the code into `/opt/IVR`.
+2. Copy `IVR/.env` and `/etc/ivr-monitor.env` from the old server. Keep
+   `PHONE_HASH_PEPPER` and `DJANGO_SECRET_KEY` the same.
+3. Old server: pause all jobs, run `deploy/backup-daily.sh`, copy the newest
+   `.dump` and `files/<date>` across.
+4. New server: start only `postgres` and `minio`, restore both (commands are at the
+   top of `backup-daily.sh`), then start everything.
+5. Copy the HTTPS site settings, point the domain at the new address, get a
+   certificate, install `/etc/cron.d/ivr-platform`, and check `/readyz`.
+
 ## Runbook fragments
+
+**Changing `DJANGO_SECRET_KEY`.** Everyone is signed out, and linked authenticator
+apps can no longer be read: run `python manage.py reset_2fa --everyone` afterwards.
 
 **Campaign is dialling too fast.** Pause it. `cps_limit` changes do not apply
 retroactively to tokens already granted, but the bucket refills at the new rate
