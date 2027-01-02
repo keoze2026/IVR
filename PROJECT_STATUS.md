@@ -7,11 +7,9 @@ Read this file before doing anything. Update it, and `README.md`, after every ch
 
 ## Current state
 
-- **The live site opens but nobody can sign in** (2027-01-02). The owner restarted nginx on the
-  server, so pages load again, but `/healthz` and the API return 502. IVR's `postgres` and `redis`
-  containers were missing from the server's list of running containers. Likely cause: they had no
-  restart setting, so they stayed off after a server reboot. Setting added; not deployed yet.
-  `/bff/health` does not check the backend: use `/readyz` instead.
+- **The live site is back up** (2027-01-02). `/readyz` reports the database and Redis ok. Both had
+  been off for 4 days (exit 255, as after a server restart) because they had no restart setting.
+  Setting added; not deployed yet. `/bff/health` does not check the backend: use `/readyz`.
 - Backend tests: 358 pass. Lint passes. Portal: type check, 32 tests and build pass.
 - New migrations: `accounts/0003_two_step_and_support`, `campaigns/0007_topup`. Deploying runs them.
 - None of the fixes has been tried on a real call.
@@ -20,7 +18,7 @@ Read this file before doing anything. Update it, and `README.md`, after every ch
 
 | # | Item | State |
 |---|---|---|
-| 1 | Website down | Pages load again. IVR's database and Redis still to be started |
+| 1 | Website down | Fixed 2027-01-02. Deploy the restart setting and enable nginx at start-up so it stays fixed |
 | 2 | Two-step sign-in | Built, tried in a browser. On for everyone once deployed |
 | 3 | Email | Built. Needs the mailbox settings in `.env` |
 | 4 | Support chat | Built, tried in a browser |
@@ -89,8 +87,7 @@ Toll-free routing, the Telnyx call path, live transfer, machine message.
 
 ## Next steps
 
-1. Owner: find out why IVR's `postgres` and `redis` stopped, and start them with their existing
-   data. Do not deploy before that.
+1. Owner: run `systemctl enable nginx` on the server, so it starts again after a reboot.
 2. Owner: change `DJANGO_SECRET_KEY` **before** deploying two-step
    sign-in, install `rsync`, deploy, then fill in email, Telegram, support and payment settings
    and run `send_test_message`.
