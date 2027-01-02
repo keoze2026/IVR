@@ -23,11 +23,11 @@ Read this file before doing anything. Update it, and `README.md`, after every ch
 |---|---|---|
 | 1 | Website down | Fixed 2027-01-02. Deploy the restart setting and enable nginx at start-up so it stays fixed |
 | 2 | Two-step sign-in | Built, tried in a browser. On for everyone once deployed |
-| 3 | Email | Built. Needs the mailbox settings in `.env` |
+| 3 | Email | Not needed (IVR works without it). Built, switched off |
 | 4 | Support chat | Built, tried in a browser |
-| 5 | Help and contact page | Built. Needs `SUPPORT_EMAIL`, `SUPPORT_PHONE` |
+| 5 | Help and contact page | Done: Help page and support chat. No support phone or email set |
 | 6 | Payment gateway | Not needed for this project (owner, 2027-01-02). Built, stays switched off |
-| 7 | Telegram | Built. Needs a bot token and chat ID |
+| 7 | Telegram | Not needed (IVR works without it). Built, switched off |
 | 8 | Security | Longer codes, per-visitor limits, page policy built. Secret key: owner to change |
 | 9 | Backups | Recordings and sounds added; tried with a stand-in for Docker, not on the server |
 | 10 | Speed | Tested with 100,000 calls locally: main screens under 0.4 s. Three causes fixed |
@@ -91,9 +91,8 @@ Toll-free routing, the Telnyx call path, live transfer, machine message.
 ## Next steps
 
 1. Owner: run `systemctl enable nginx` on the server, so it starts again after a reboot.
-2. Owner: confirm the deploy command finished (it also changed `DJANGO_SECRET_KEY` and installed
-   `rsync`), then fill in email, Telegram and support settings
-   and run `send_test_message`.
+2. Owner: run the server check: backup, monitor, restart settings. Then change the old secrets (S1)
+   and issue new access codes (S5).
 3. Team testing (test calls are left alone for now). Team testing is not for real customers. The owner runs all server commands;
    planned: clear test data, then replace all users with simple team accounts.
 4. S1: rotate the old secrets and make the repository private. First check how the server
