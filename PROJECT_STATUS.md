@@ -1,7 +1,7 @@
 # Project Status
 
-**Snapshot:** 2027-01-02, `main` at `4311398` (pull request #4 merged). The owner reports that the
-code up to pull request #3 is on the live server. Pull request #4 is not deployed yet.
+**Snapshot:** 2027-01-02, `main` at `4311398` (pull request #4 merged). The live
+portal now serves pull request #4 (two-step sign-in is in it). Pull request #5 is not merged yet.
 
 Read this file before doing anything. Update it, and `README.md`, after every change.
 
@@ -13,6 +13,9 @@ Read this file before doing anything. Update it, and `README.md`, after every ch
 - Backend tests: 358 pass. Lint passes. Portal: type check, 32 tests and build pass.
 - New migrations: `accounts/0003_two_step_and_support`, `campaigns/0007_topup`. Deploying runs them.
 - None of the fixes has been tried on a real call.
+- A team user guide (Word) and a requirements report (PDF) were given to the owner on 2027-01-02.
+  They are kept outside this repository because the guide holds logins.
+- `/people` has no menu link; it opens only by its address.
 
 ## Company checklist (2027-01-02)
 
@@ -88,8 +91,8 @@ Toll-free routing, the Telnyx call path, live transfer, machine message.
 ## Next steps
 
 1. Owner: run `systemctl enable nginx` on the server, so it starts again after a reboot.
-2. Owner: change `DJANGO_SECRET_KEY` **before** deploying two-step
-   sign-in, install `rsync`, deploy, then fill in email, Telegram, support and payment settings
+2. Owner: confirm the deploy command finished (it also changed `DJANGO_SECRET_KEY` and installed
+   `rsync`), then fill in email, Telegram, support and payment settings
    and run `send_test_message`.
 3. Team testing (test calls are left alone for now). Team testing is not for real customers. The owner runs all server commands;
    planned: clear test data, then replace all users with simple team accounts.
