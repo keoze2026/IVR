@@ -15,6 +15,8 @@ Read this file before doing anything. Update it, and `README.md`, after every ch
 - None of the fixes has been tried on a real call.
 - A team user guide (Word) and a requirements report (PDF) were given to the owner on 2027-01-02.
   They are kept outside this repository because the guide holds logins.
+- Live test data was wiped by the owner on 2027-01-02. The 7 logins and 2 caller IDs were kept; the
+  do-not-call list was already empty.
 - `/people` has no menu link; it opens only by its address.
 
 ## Company checklist (2027-01-02)
