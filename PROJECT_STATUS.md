@@ -9,7 +9,8 @@ Read this file before doing anything. Update it, and `README.md`, after every ch
 
 - **The live site opens but nobody can sign in** (2027-01-02). The owner restarted nginx on the
   server, so pages load again, but `/healthz` and the API return 502. IVR's `postgres` and `redis`
-  containers were missing from the server's list of running containers. Cause not known yet.
+  containers were missing from the server's list of running containers. Likely cause: they had no
+  restart setting, so they stayed off after a server reboot. Setting added; not deployed yet.
   `/bff/health` does not check the backend: use `/readyz` instead.
 - Backend tests: 358 pass. Lint passes. Portal: type check, 32 tests and build pass.
 - New migrations: `accounts/0003_two_step_and_support`, `campaigns/0007_topup`. Deploying runs them.

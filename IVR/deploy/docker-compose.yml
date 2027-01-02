@@ -26,6 +26,8 @@ x-app: &app
 services:
   postgres:
     image: postgres:16-alpine
+    # Without this it stays off after a server reboot while the app comes back.
+    restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-ivr}
       POSTGRES_USER: ${POSTGRES_USER:-ivr}
@@ -63,6 +65,8 @@ services:
 
   redis:
     image: redis:7-alpine
+    # Without this it stays off after a server reboot while the app comes back.
+    restart: unless-stopped
     # appendfsync everysec on the counters DB: losing a second of KPIs is a
     # dashboard blip, losing the channel semaphore is over-dialling.
     command: >
